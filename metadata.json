@@ -1,0 +1,6 @@
+{
+  "name": "ASTRA AI",
+  "description": "Full-stack AI assistant with streaming chat, reasoning controls, document RAG, persistent memory, tool calling, voice mode, and an LLM engineering lab.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
