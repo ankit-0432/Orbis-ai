@@ -22,8 +22,9 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import type { ChatMessage, DocumentItem } from "../types";
+import type { ChatMessage, CreationItem, DocumentItem } from "../types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { ChatArtifacts } from "./ChatArtifacts";
 import { api } from "../lib/api";
 
 interface ChatViewProps {
@@ -43,6 +44,7 @@ interface ChatViewProps {
   onOpenVoiceMode: () => void;
   errorBanner: string | null;
   onDismissError: () => void;
+  onOpenCreation?: (creation: CreationItem) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -216,6 +218,7 @@ export function ChatView({
   onOpenVoiceMode,
   errorBanner,
   onDismissError,
+  onOpenCreation,
 }: ChatViewProps) {
   const [draft, setDraft] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -534,6 +537,8 @@ export function ChatView({
                         {msg.statusText}
                       </div>
                     )}
+
+                    <ChatArtifacts artifacts={msg.artifacts} onOpenCreation={onOpenCreation} />
 
                     <MessageMetaPanels message={msg} />
 

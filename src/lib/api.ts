@@ -1,5 +1,6 @@
 import type {
   AppMeta,
+  ChatArtifact,
   ChatMessage,
   CollegeProjectSpec,
   ConversationSummary,
@@ -10,6 +11,7 @@ import type {
   Model3DSpec,
   RagChunkRef,
   SearchHistoryItem,
+  SearchResultsPayload,
   SettingsUpdatePayload,
   SourceCitation,
   StudioEnvironmentId,
@@ -102,12 +104,30 @@ export function mapServerMessage(row: Record<string, unknown>): ChatMessage {
     sources: parseArr<SourceCitation>(row.sources_json),
     tool_calls: parseArr<ToolCallLog>(row.tool_calls_json),
     rag_chunks: parseArr<RagChunkRef>(row.rag_chunks_json),
+    artifacts: parseArr<ChatArtifact>(row.artifacts_json),
     created_at: Number(row.created_at ?? Date.now()),
   };
 }
 
 export const api = {
   getMeta: () => apiFetch<AppMeta>("/api/meta"),
+
+  getSearchStatus: () =>
+    apiFetch<{ configured: boolean; provider: "brave"; setupInstructions?: string }>(
+      "/api/search/status"
+    ),
+
+  braveSearch: (payload: {
+    query: string;
+    vertical?: "web" | "images" | "news" | "products" | "local";
+    page?: number;
+    count?: number;
+    country?: string;
+  }) =>
+    apiFetch<SearchResultsPayload>("/api/search", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
   initSession: async () => {
     const data = await apiFetch<{ user: UserProfile; token: string }>("/api/auth/session", {
@@ -435,6 +455,32 @@ export const api = {
     if (!res.ok) throw new Error("Failed to export data.");
     return res.blob();
   },
+
+  downloadGeneratedFile: async (downloadUrl: string, filename: string) => {
+    const res = await fetch(downloadUrl, {
+      credentials: "include",
+      headers: getAuthHeaders(),
+    });
+    if (!res.ok) {
+      let msg = "Failed to download file.";
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  },
 };
 
 export interface StreamHandlers {
@@ -445,6 +491,7 @@ export interface StreamHandlers {
   onSources?: (sources: SourceCitation[]) => void;
   onTools?: (tools: ToolCallLog[]) => void;
   onRag?: (chunks: RagChunkRef[]) => void;
+  onArtifact?: (artifact: ChatArtifact) => void;
   onThinking?: (summary: string) => void;
   onDone?: (payload: {
     conversationId: string;
@@ -453,6 +500,7 @@ export interface StreamHandlers {
     sources: SourceCitation[];
     toolCalls: ToolCallLog[];
     ragChunks: RagChunkRef[];
+    artifacts?: ChatArtifact[];
     thinkingSummary: string;
   }) => void;
   onError?: (message: string) => void;
@@ -533,6 +581,7 @@ export async function streamChat(
         handlers.onSources?.((parsed.sources as SourceCitation[]) ?? []);
       else if (eventName === "tools") handlers.onTools?.((parsed.tools as ToolCallLog[]) ?? []);
       else if (eventName === "rag") handlers.onRag?.((parsed.chunks as RagChunkRef[]) ?? []);
+      else if (eventName === "artifact") handlers.onArtifact?.(parsed.artifact as ChatArtifact);
       else if (eventName === "thinking") handlers.onThinking?.(String(parsed.summary ?? ""));
       else if (eventName === "done") handlers.onDone?.(parsed as never);
       else if (eventName === "error") handlers.onError?.(String(parsed.error ?? "AI error"));

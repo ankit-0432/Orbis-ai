@@ -78,6 +78,8 @@ export interface ChatTurnInput {
   useWebSearch: boolean;
   useRag: boolean;
   ragTopK: number;
+  externalSearchContext?: string;
+  externalSources?: Array<{ url: string; title?: string }>;
 }
 
 export interface StreamCallbacks {
@@ -273,11 +275,12 @@ export async function streamAssistantReply(
   thinkingSummary: string;
 }> {
   const skipRagForGreeting = isSimplePrompt(input.userMessage);
+  const hasExternalSearch = Boolean(input.externalSearchContext && input.externalSearchContext.trim());
   const { tools: initialTools, webSearchRequested, webSearchSkippedForQuota } = selectToolsForPrompt(
     input.userMessage,
-    input.useWebSearch
+    hasExternalSearch ? false : input.useWebSearch
   );
-  let activeTools = [...initialTools];
+  let activeTools = hasExternalSearch ? stripGoogleSearchTool(initialTools) : [...initialTools];
   let activeModel = chooseEffectiveModel(input.model, input.userMessage, activeTools.length > 0);
   let activeThinkingLevel = normalizeThinkingLevel(activeModel, input.thinkingLevel, input.userMessage);
   const tools = activeTools;
@@ -286,6 +289,7 @@ export async function streamAssistantReply(
   // Instant cache hit for repeated standalone non-tool, non-RAG, non-time-sensitive simple queries
   const timeSensitive = isTimeSensitivePrompt(input.userMessage);
   const canCache =
+    !hasExternalSearch &&
     !timeSensitive &&
     input.history.length === 0 &&
     tools.length === 0 &&
@@ -382,7 +386,9 @@ export async function streamAssistantReply(
   const WEB_SEARCH_FALLBACK_NOTE =
     "Live Google Search grounding is temporarily unavailable due to free-tier quota limits; answer directly using your knowledge and the live server date/time, and briefly mention if real-time live figures (like live weather, scores, news, or stock prices) cannot be verified right now.";
 
-  if (webSearchSkippedForQuota) {
+  if (hasExternalSearch) {
+    systemParts.push(input.externalSearchContext!.trim());
+  } else if (webSearchSkippedForQuota) {
     systemParts.push(WEB_SEARCH_FALLBACK_NOTE);
   }
 
@@ -423,6 +429,11 @@ export async function streamAssistantReply(
       }
     }
   };
+
+  if (input.externalSources && input.externalSources.length > 0) {
+    pushSources(input.externalSources);
+    callbacks.onSources(allSources);
+  }
 
   try {
     let loopInput = turnInput;

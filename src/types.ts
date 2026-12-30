@@ -262,6 +262,7 @@ export interface AppMeta {
   personalities: PersonalityOption[];
   voices: string[];
   aiConfigured: boolean;
+  braveSearchConfigured?: boolean;
 }
 
 export interface UserSettings {
@@ -322,6 +323,116 @@ export interface RagChunkRef {
   score: number;
 }
 
+export interface GeneratedFileMeta {
+  id: string;
+  filename: string;
+  mimeType: string;
+  format: "pdf" | "docx" | "xlsx" | "pptx" | "csv" | "txt" | "zip" | "code";
+  sizeBytes: number;
+  title: string;
+  summary: string;
+  downloadUrl: string;
+}
+
+export interface SearchResultsPayload {
+  provider: "brave";
+  configured: boolean;
+  vertical: "web" | "images" | "news" | "products" | "local";
+  query: string;
+  page: number;
+  count: number;
+  cached?: boolean;
+  error?: string;
+  setupInstructions?: string;
+  web: Array<{
+    title: string;
+    url: string;
+    description: string;
+    hostname: string;
+    age?: string;
+    thumbnail?: string;
+  }>;
+  images: Array<{
+    title: string;
+    url: string;
+    thumbnailUrl: string;
+    thumbnailWidth?: number;
+    thumbnailHeight?: number;
+    imageUrl?: string;
+    source: string;
+    width?: number;
+    height?: number;
+    confidence?: string;
+  }>;
+  news: Array<{
+    title: string;
+    url: string;
+    description: string;
+    publisher: string;
+    age?: string;
+    pageAge?: string;
+    thumbnail?: string;
+  }>;
+  products: Array<{
+    title: string;
+    url: string;
+    description: string;
+    merchant: string;
+    price?: string;
+    thumbnail?: string;
+    availability?: string;
+    rating?: number;
+  }>;
+  local: Array<{
+    name: string;
+    url?: string;
+    address?: string;
+    phone?: string;
+    rating?: number;
+    ratingCount?: number;
+    priceRange?: string;
+    hours?: string;
+    categories?: string[];
+    description?: string;
+  }>;
+}
+
+export type ChatArtifact =
+  | {
+      type: "model3d";
+      creation: CreationItem;
+      spec: Model3DSpec;
+      isArchitecture: boolean;
+    }
+  | {
+      type: "vector_image";
+      title: string;
+      brief: string;
+      svg: string;
+      palette: string[];
+      style: string;
+      aspectRatio: "1:1" | "16:9" | "4:3" | "9:16";
+      isEdit?: boolean;
+      note?: string;
+    }
+  | {
+      type: "file_download";
+      file: GeneratedFileMeta;
+    }
+  | {
+      type: "college_pack";
+      creation: CreationItem;
+      title: string;
+      tagline: string;
+      track: string;
+      level: string;
+      file?: GeneratedFileMeta;
+    }
+  | {
+      type: "search_results";
+      results: SearchResultsPayload;
+    };
+
 export interface ChatMessage {
   id: string;
   conversation_id: string;
@@ -332,6 +443,7 @@ export interface ChatMessage {
   sources: SourceCitation[];
   tool_calls: ToolCallLog[];
   rag_chunks: RagChunkRef[];
+  artifacts?: ChatArtifact[];
   created_at: number;
   isStreaming?: boolean;
   statusText?: string;

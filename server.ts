@@ -54,6 +54,40 @@ import {
   type StudioAttachment,
 } from "./server/studio.ts";
 import { generateVectorConcept, runAgentTask } from "./server/agent.ts";
+import { getGeneratedFileForUser } from "./server/file_generator.ts";
+import {
+  createUserRateLimiter,
+  getUserUsageSummary,
+  recordUsageEvent,
+} from "./server/rate_limit.ts";
+import {
+  detectUniversalIntent,
+  executeUniversalIntent,
+  type ChatArtifact,
+} from "./server/universal_router.ts";
+import {
+  classifySearchIntent,
+  formatBraveContextForModel,
+  isBraveSearchConfigured,
+  runBraveSearch,
+  type SearchVertical,
+} from "./server/brave_search.ts";
+
+const studioRateLimit = createUserRateLimiter({
+  name: "studio",
+  maxRequests: 15,
+  windowMs: 60_000,
+});
+const agentRateLimit = createUserRateLimiter({
+  name: "agent",
+  maxRequests: 10,
+  windowMs: 60_000,
+});
+const searchRateLimit = createUserRateLimiter({
+  name: "search",
+  maxRequests: 30,
+  windowMs: 60_000,
+});
 
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
@@ -101,6 +135,7 @@ app.get("/api/meta", (_req, res) => {
     })),
     voices: ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"],
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    braveSearchConfigured: isBraveSearchConfigured(),
   });
 });
 
@@ -327,7 +362,7 @@ app.get("/api/conversations/:id", requireAuth, async (req, res, next) => {
     }
     const messages = await queryAll(
       `SELECT id, conversation_id, role, content, model, thinking_summary,
-              sources_json, tool_calls_json, rag_chunks_json, created_at
+              sources_json, tool_calls_json, rag_chunks_json, artifacts_json, created_at
        FROM messages
        WHERE conversation_id = ?
        ORDER BY created_at ASC`,
@@ -523,8 +558,14 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     }
   }
 
-  let existingMessages = await queryAll<{ id: string; role: string; content: string; created_at: number }>(
-    "SELECT id, role, content, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
+  let existingMessages = await queryAll<{
+    id: string;
+    role: string;
+    content: string;
+    artifacts_json: string | null;
+    created_at: number;
+  }>(
+    "SELECT id, role, content, artifacts_json, created_at FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
     [convId]
   );
 
@@ -588,6 +629,113 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
   }
 
   try {
+    // Collect prior artifacts in this conversation so follow-up edits ("add a swimming pool", "change color to red") work naturally
+    const previousArtifacts: ChatArtifact[] = [];
+    for (const m of existingMessages) {
+      if (m.artifacts_json) {
+        try {
+          const parsed = JSON.parse(m.artifacts_json);
+          if (Array.isArray(parsed)) previousArtifacts.push(...(parsed as ChatArtifact[]));
+        } catch {
+          // ignore malformed artifact history
+        }
+      }
+    }
+
+    const intent = detectUniversalIntent(effectiveUserMessage, previousArtifacts);
+    const turnStartedAt = Date.now();
+    const collectedArtifacts: ChatArtifact[] = [];
+
+    if (intent.kind !== "chat") {
+      const universal = await executeUniversalIntent({
+        intent,
+        userId,
+        conversationId: convId,
+        userMessage: effectiveUserMessage,
+        historyText: existingMessages
+          .slice(-6)
+          .map((m) => `${m.role}: ${m.content.slice(0, 400)}`)
+          .join("\n"),
+        onStatus: (status) => sendEvent("status", { status }),
+        onDelta: (text) => sendEvent("delta", { text }),
+        onArtifact: (artifact) => {
+          collectedArtifacts.push(artifact);
+          sendEvent("artifact", { artifact });
+        },
+      });
+
+      if (universal?.handled) {
+        const assistantMsgId = `msg_${crypto.randomUUID()}`;
+        const assistantCreatedAt = Date.now();
+        await execute(
+          `INSERT INTO messages (id, conversation_id, role, content, model, thinking_summary, sources_json, tool_calls_json, rag_chunks_json, artifacts_json, created_at)
+           VALUES (?, ?, 'assistant', ?, ?, NULL, NULL, NULL, NULL, ?, ?)`,
+          [
+            assistantMsgId,
+            convId,
+            universal.text,
+            universal.model,
+            collectedArtifacts.length > 0 ? JSON.stringify(collectedArtifacts) : null,
+            assistantCreatedAt,
+          ]
+        );
+        await execute("UPDATE conversations SET updated_at = ? WHERE id = ?", [
+          assistantCreatedAt,
+          convId,
+        ]);
+
+        sendEvent("done", {
+          conversationId: convId,
+          assistantMessageId: assistantMsgId,
+          title: generatedTitle ?? conv.title,
+          sources: [],
+          toolCalls: [],
+          ragChunks: [],
+          artifacts: collectedArtifacts,
+          thinkingSummary: "",
+        });
+        return;
+      }
+    }
+
+    // Automatic Brave Search orchestration for real-world web/image/news/product/local queries
+    let externalSearchContext: string | undefined;
+    let externalSources: Array<{ url: string; title?: string }> = [];
+    const searchVertical = classifySearchIntent(effectiveUserMessage, useWebSearch);
+    if (searchVertical) {
+      const verticalLabel =
+        searchVertical === "images"
+          ? "Searching real images via Brave..."
+          : searchVertical === "news"
+          ? "Searching latest news via Brave..."
+          : searchVertical === "products"
+          ? "Searching live product listings via Brave..."
+          : searchVertical === "local"
+          ? "Searching nearby places via Brave..."
+          : "Searching the live web via Brave...";
+      sendEvent("status", { status: verticalLabel });
+
+      const braveRes = await runBraveSearch({
+        userId,
+        query: effectiveUserMessage,
+        vertical: searchVertical,
+        count: searchVertical === "images" ? 20 : 6,
+        country: "IN",
+        searchLang: "en",
+      });
+
+      const searchArtifact: ChatArtifact = {
+        type: "search_results",
+        results: braveRes,
+      };
+      collectedArtifacts.push(searchArtifact);
+      sendEvent("artifact", { artifact: searchArtifact });
+
+      const formattedBrave = formatBraveContextForModel(braveRes);
+      externalSearchContext = formattedBrave.contextText;
+      externalSources = formattedBrave.sources;
+    }
+
     const result = await streamAssistantReply(
       {
         userId,
@@ -601,6 +749,8 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
         useWebSearch,
         useRag,
         ragTopK: settings?.rag_top_k ?? 4,
+        externalSearchContext,
+        externalSources,
       },
       {
         onDelta: (text) => sendEvent("delta", { text }),
@@ -616,8 +766,8 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     const assistantMsgId = `msg_${crypto.randomUUID()}`;
     const assistantCreatedAt = Date.now();
     await execute(
-      `INSERT INTO messages (id, conversation_id, role, content, model, thinking_summary, sources_json, tool_calls_json, rag_chunks_json, created_at)
-       VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO messages (id, conversation_id, role, content, model, thinking_summary, sources_json, tool_calls_json, rag_chunks_json, artifacts_json, created_at)
+       VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         assistantMsgId,
         convId,
@@ -627,6 +777,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
         result.sources.length > 0 ? JSON.stringify(result.sources) : null,
         result.toolCalls.length > 0 ? JSON.stringify(result.toolCalls) : null,
         result.ragChunks.length > 0 ? JSON.stringify(result.ragChunks) : null,
+        collectedArtifacts.length > 0 ? JSON.stringify(collectedArtifacts) : null,
         assistantCreatedAt,
       ]
     );
@@ -634,6 +785,13 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
       assistantCreatedAt,
       convId,
     ]);
+    void recordUsageEvent({
+      userId,
+      eventType: "chat_stream",
+      model: result.model,
+      status: controller.signal.aborted ? "aborted" : "ok",
+      durationMs: Date.now() - turnStartedAt,
+    });
 
     sendEvent("done", {
       conversationId: convId,
@@ -642,10 +800,18 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
       sources: result.sources,
       toolCalls: result.toolCalls,
       ragChunks: result.ragChunks,
+      artifacts: collectedArtifacts,
       thinkingSummary: result.thinkingSummary,
     });
   } catch (err) {
     const formatted = formatGeminiError(err);
+    void recordUsageEvent({
+      userId,
+      eventType: "chat_stream",
+      model,
+      status: "error",
+      durationMs: 0,
+    });
     sendEvent("error", { error: formatted.message });
   } finally {
     res.end();
@@ -895,7 +1061,7 @@ const maybeStudioMultipart: express.RequestHandler = (req, res, next) => {
   next();
 };
 
-app.post("/api/studio/3d", requireAuth, maybeStudioMultipart, async (req, res) => {
+app.post("/api/studio/3d", requireAuth, studioRateLimit, maybeStudioMultipart, async (req, res) => {
   try {
     const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
     const requirements = typeof req.body?.requirements === "string" ? req.body.requirements.trim() : "";
@@ -927,7 +1093,7 @@ app.post("/api/studio/3d", requireAuth, maybeStudioMultipart, async (req, res) =
   }
 });
 
-app.post("/api/studio/3d-video", requireAuth, maybeStudioMultipart, async (req, res) => {
+app.post("/api/studio/3d-video", requireAuth, studioRateLimit, maybeStudioMultipart, async (req, res) => {
   try {
     const prompt = typeof req.body?.prompt === "string" ? req.body.prompt.trim() : "";
     const requirements = typeof req.body?.requirements === "string" ? req.body.requirements.trim() : "";
@@ -1068,7 +1234,7 @@ app.post("/api/studio/vector-concept", requireAuth, async (req, res) => {
   }
 });
 
-app.post("/api/agent/run", requireAuth, async (req, res) => {
+app.post("/api/agent/run", requireAuth, agentRateLimit, async (req, res) => {
   try {
     const goal = typeof req.body?.goal === "string" ? req.body.goal.trim() : "";
     if (goal.length < 3) {
@@ -1134,6 +1300,95 @@ app.get("/api/export", requireAuth, async (req, res, next) => {
     res.json({ exported_at: new Date().toISOString(), conversations: exportData, memories });
   } catch (err) {
     next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Authenticated Generated File Downloads, Async Jobs & Usage Summary
+// ---------------------------------------------------------------------------
+app.get("/api/files/:id/download", requireAuth, async (req, res, next) => {
+  try {
+    const file = await getGeneratedFileForUser(
+      (req as AuthedRequest).user!.id,
+      String(req.params.id)
+    );
+    if (!file) {
+      res.status(404).json({ error: "Generated file not found." });
+      return;
+    }
+    const safeHeaderName = file.filename.replace(/[\r\n"]/g, "_");
+    res.setHeader("Content-Type", file.mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeHeaderName}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(file.buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/jobs/:id", requireAuth, async (req, res, next) => {
+  try {
+    const job = await queryOne(
+      `SELECT id, kind, status, progress_label, result_json, error_message, created_at, updated_at
+       FROM jobs WHERE id = ? AND user_id = ?`,
+      [String(req.params.id), (req as AuthedRequest).user!.id]
+    );
+    if (!job) {
+      res.status(404).json({ error: "Job not found." });
+      return;
+    }
+    res.json({ job });
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.get("/api/usage/summary", requireAuth, async (req, res, next) => {
+  try {
+    const summary = await getUserUsageSummary((req as AuthedRequest).user!.id);
+    res.json(summary);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Brave Search API Routes (Web, Images, News, Products, Local)
+// ---------------------------------------------------------------------------
+app.get("/api/search/status", requireAuth, (_req, res) => {
+  res.json({
+    provider: "Brave Search API",
+    configured: isBraveSearchConfigured(),
+  });
+});
+
+app.post("/api/search", requireAuth, searchRateLimit, async (req, res) => {
+  try {
+    const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+    const rawVertical = typeof req.body?.vertical === "string" ? req.body.vertical : "web";
+    const allowed: SearchVertical[] = ["web", "images", "news", "products", "local"];
+    const vertical: SearchVertical = allowed.includes(rawVertical as SearchVertical)
+      ? (rawVertical as SearchVertical)
+      : "web";
+    const page = Number(req.body?.page) || 1;
+    const count = Number(req.body?.count) || (vertical === "images" ? 20 : 6);
+    const country = typeof req.body?.country === "string" ? req.body.country.slice(0, 4).toUpperCase() : "IN";
+    const searchLang = typeof req.body?.searchLang === "string" ? req.body.searchLang.slice(0, 8) : "en";
+
+    const results = await runBraveSearch({
+      userId: (req as AuthedRequest).user!.id,
+      query,
+      vertical,
+      page,
+      count,
+      country,
+      searchLang,
+    });
+    res.json(results);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Brave Search request failed.",
+    });
   }
 });
 

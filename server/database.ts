@@ -188,6 +188,45 @@ function runMigrations(db: Database): void {
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS generated_files (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      conversation_id TEXT,
+      message_id TEXT,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      format TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL,
+      content_base64 TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS usage_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      model TEXT,
+      status TEXT NOT NULL,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      conversation_id TEXT,
+      kind TEXT NOT NULL,
+      status TEXT NOT NULL,
+      progress_label TEXT NOT NULL DEFAULT '',
+      result_json TEXT,
+      error_message TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
     CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at ASC);
     CREATE INDEX IF NOT EXISTS idx_memories_user ON memories(user_id, is_active);
@@ -196,6 +235,9 @@ function runMigrations(db: Database): void {
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_creations_user ON creations(user_id, kind, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_search_history_user ON search_history(user_id, scope, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_generated_files_user ON generated_files(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_usage_events_user ON usage_events(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id, created_at DESC);
   `);
 
   // Safe migration for existing databases: add category column to conversations if missing
@@ -205,6 +247,15 @@ function runMigrations(db: Database): void {
   );
   if (!existingCols.has("category")) {
     db.run("ALTER TABLE conversations ADD COLUMN category TEXT NOT NULL DEFAULT 'general';");
+  }
+
+  // Safe migration for existing databases: add artifacts_json column to messages if missing
+  const msgColsRes = db.exec("PRAGMA table_info(messages);");
+  const existingMsgCols = new Set<string>(
+    (msgColsRes[0]?.values ?? []).map((row) => String(row[1]))
+  );
+  if (!existingMsgCols.has("artifacts_json")) {
+    db.run("ALTER TABLE messages ADD COLUMN artifacts_json TEXT;");
   }
 }
 

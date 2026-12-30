@@ -412,6 +412,21 @@ export default function App() {
               prev.map((m) => (m.id === tempAssistantId ? { ...m, rag_chunks } : m))
             );
           },
+          onArtifact: (artifact) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === tempAssistantId
+                  ? { ...m, artifacts: [...(m.artifacts ?? []), artifact] }
+                  : m
+              )
+            );
+            if (artifact.type === "model3d" || artifact.type === "college_pack") {
+              setCreations((prev) => [
+                artifact.creation,
+                ...prev.filter((c) => c.id !== artifact.creation.id),
+              ]);
+            }
+          },
           onThinking: (summary) => {
             setMessages((prev) =>
               prev.map((m) =>
@@ -419,7 +434,7 @@ export default function App() {
               )
             );
           },
-          onDone: ({ assistantMessageId, sources, toolCalls, ragChunks, thinkingSummary, title }) => {
+          onDone: ({ assistantMessageId, sources, toolCalls, ragChunks, artifacts, thinkingSummary, title }) => {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === tempAssistantId
@@ -431,6 +446,7 @@ export default function App() {
                       sources,
                       tool_calls: toolCalls,
                       rag_chunks: ragChunks,
+                      artifacts: artifacts && artifacts.length > 0 ? artifacts : m.artifacts,
                       thinking_summary: thinkingSummary || m.thinking_summary,
                     }
                   : m
@@ -928,6 +944,7 @@ export default function App() {
               onOpenVoiceMode={() => setVoiceModalOpen(true)}
               errorBanner={errorBanner}
               onDismissError={() => setErrorBanner(null)}
+              onOpenCreation={handleOpenCreation}
             />
           )}
 

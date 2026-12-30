@@ -336,3 +336,46 @@ Rules:
       : ["#0f172a", "#2563eb", "#38bdf8", "#f8fafc"],
   };
 }
+
+export async function editVectorConcept(
+  previousSvg: string,
+  instruction: string,
+  style: string,
+  previousTitle?: string
+): Promise<{ svg: string; title: string; brief: string; palette: string[] }> {
+  const cleanInstruction = instruction.trim().slice(0, 600);
+  const res = await createInteractionSafe({
+    model: "gemini-3.5-flash-lite",
+    input: `You are a senior vector designer performing a targeted edit on an existing SVG artwork.
+Preserve the overall composition, layout, architecture/subject proportions, and style while applying the requested edit cleanly!
+Rules:
+- Output STRICT JSON ONLY: {"title":"updated title","brief":"1-2 sentences describing what changed","palette":["#hex1","#hex2","#hex3","#hex4"],"svg":"<svg ...>...</svg>"}
+- SVG must contain zero scripts, zero external URLs, zero foreignObject, zero inline event handlers.
+- Requested Edit: ${cleanInstruction}
+- Style: ${style}
+- Existing SVG:
+${previousSvg.slice(0, 12000)}`,
+    generation_config: { thinking_level: "low" },
+    store: false,
+  });
+
+  const parsed = extractJsonObject(res.output_text ?? "");
+  const rawSvg = typeof parsed?.svg === "string" ? parsed.svg : "";
+  const safeSvg = sanitizeSvg(rawSvg) || sanitizeSvg(previousSvg);
+
+  return {
+    svg: safeSvg,
+    title:
+      typeof parsed?.title === "string" && parsed.title.trim()
+        ? parsed.title.trim().slice(0, 80)
+        : previousTitle || cleanInstruction.slice(0, 50),
+    brief:
+      typeof parsed?.brief === "string" && parsed.brief.trim()
+        ? parsed.brief.trim().slice(0, 400)
+        : `Updated artwork: ${cleanInstruction}`,
+    palette: Array.isArray(parsed?.palette)
+      ? parsed.palette.filter((c): c is string => typeof c === "string" && /^#[0-9a-fA-F]{3,8}$/.test(c)).slice(0, 6)
+      : ["#0f172a", "#2563eb", "#38bdf8", "#f8fafc"],
+  };
+}
+
