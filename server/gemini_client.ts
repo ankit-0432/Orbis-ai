@@ -31,31 +31,90 @@ export function isRateLimitError(err: unknown): boolean {
   );
 }
 
+// Tracks temporary cooldown when Google Search grounding returns free-tier 429 quota errors.
+let googleSearchCooldownUntil = 0;
+
+export function isGoogleSearchAvailable(): boolean {
+  return Date.now() >= googleSearchCooldownUntil;
+}
+
+export function markGoogleSearchRateLimited(minutes = 30): void {
+  googleSearchCooldownUntil = Date.now() + minutes * 60_000;
+}
+
+export function hasGoogleSearchTool(tools: unknown): boolean {
+  if (!Array.isArray(tools)) return false;
+  return tools.some(
+    (tool) =>
+      typeof tool === "object" &&
+      tool !== null &&
+      (tool as Record<string, unknown>).type === "google_search"
+  );
+}
+
+export function stripGoogleSearchTool(tools: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(tools)) return [];
+  return tools.filter(
+    (tool) =>
+      !(
+        typeof tool === "object" &&
+        tool !== null &&
+        (tool as Record<string, unknown>).type === "google_search"
+      )
+  ) as Array<Record<string, unknown>>;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
- * Calls ai.interactions.create with automatic retry & graceful fallback from
- * gemini-helium -> gemini-3.5-flash-lite when a free-tier 429 rate limit occurs.
+ * Calls ai.interactions.create with automatic retry, Google Search cooldown stripping,
+ * and graceful fallback from gemini-helium -> gemini-3.5-flash-lite on free-tier 429s.
  */
 export async function createInteractionSafe(
   params: Record<string, unknown> & { model: string }
 ): Promise<{ output_text?: string; steps?: Array<Record<string, unknown>> }> {
   const requestedModel = String(params.model || "gemini-helium");
+  const requestParams: Record<string, unknown> = { ...params };
+  const initiallyHadSearch = hasGoogleSearchTool(requestParams.tools);
+
+  // Skip google_search proactively while it is cooling down to avoid a wasted 429 roundtrip.
+  if (initiallyHadSearch && !isGoogleSearchAvailable()) {
+    const cleanedTools = stripGoogleSearchTool(requestParams.tools);
+    if (cleanedTools.length > 0) requestParams.tools = cleanedTools;
+    else delete requestParams.tools;
+  }
+
   try {
-    return (await ai.interactions.create({ ...params, stream: false } as never)) as unknown as {
+    return (await ai.interactions.create({ ...requestParams, stream: false } as never)) as unknown as {
       output_text?: string;
       steps?: Array<Record<string, unknown>>;
     };
   } catch (err) {
     if (!isRateLimitError(err)) throw err;
 
-    // Try fast lighter model first if helium hit its per-minute quota
+    // If google_search triggered the quota error, cool it down and retry immediately without it.
+    if (hasGoogleSearchTool(requestParams.tools)) {
+      markGoogleSearchRateLimited(30);
+      const cleanedTools = stripGoogleSearchTool(requestParams.tools);
+      if (cleanedTools.length > 0) requestParams.tools = cleanedTools;
+      else delete requestParams.tools;
+      try {
+        return (await ai.interactions.create({ ...requestParams, stream: false } as never)) as unknown as {
+          output_text?: string;
+          steps?: Array<Record<string, unknown>>;
+        };
+      } catch (noSearchErr) {
+        if (!isRateLimitError(noSearchErr)) throw noSearchErr;
+      }
+    }
+
+    // Try fast lighter model next if helium hit its per-minute quota
     if (requestedModel !== "gemini-3.5-flash-lite") {
       try {
         return (await ai.interactions.create({
-          ...params,
+          ...requestParams,
           model: "gemini-3.5-flash-lite",
           stream: false,
         } as never)) as unknown as {
@@ -70,7 +129,7 @@ export async function createInteractionSafe(
     // One brief backoff retry on the lighter model
     await sleep(1400);
     return (await ai.interactions.create({
-      ...params,
+      ...requestParams,
       model: "gemini-3.5-flash-lite",
       stream: false,
     } as never)) as unknown as {

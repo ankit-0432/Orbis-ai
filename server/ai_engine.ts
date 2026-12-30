@@ -1,4 +1,12 @@
-import { ai, formatGeminiError, isRateLimitError } from "./gemini_client.ts";
+import {
+  ai,
+  formatGeminiError,
+  hasGoogleSearchTool,
+  isGoogleSearchAvailable,
+  isRateLimitError,
+  markGoogleSearchRateLimited,
+  stripGoogleSearchTool,
+} from "./gemini_client.ts";
 import { ASTRA_FUNCTION_TOOLS, executeTool, type ToolCallLog } from "./tools.ts";
 import { getRelevantMemoryContext } from "./memory.ts";
 import { retrieveRelevantChunks, type RetrievedChunk } from "./rag.ts";
@@ -160,7 +168,10 @@ function isTimeSensitivePrompt(text: string): boolean {
   ) || /आज|अभी|तारीख|दिन|समय|बजे|मौसम|खबर|ताज़ा|ताजा|कल/.test(text);
 }
 
-function selectToolsForPrompt(userMessage: string, useWebSearch: boolean): Array<Record<string, unknown>> {
+function selectToolsForPrompt(
+  userMessage: string,
+  useWebSearch: boolean
+): { tools: Array<Record<string, unknown>>; webSearchRequested: boolean; webSearchSkippedForQuota: boolean } {
   const selected: Array<Record<string, unknown>> = [];
   const lower = userMessage.toLowerCase();
 
@@ -192,13 +203,19 @@ function selectToolsForPrompt(userMessage: string, useWebSearch: boolean): Array
     else if (tool.name === "analyze_python_code" && needsPythonAnalyze) selected.push(tool);
   }
 
-  if (useWebSearch || needsLiveWeb) {
-    selected.push({ type: "google_search" });
+  const webSearchRequested = useWebSearch || needsLiveWeb;
+  let webSearchSkippedForQuota = false;
+  if (webSearchRequested) {
+    if (isGoogleSearchAvailable()) {
+      selected.push({ type: "google_search" });
+    } else {
+      webSearchSkippedForQuota = true;
+    }
   }
   if (hasUrl) {
     selected.push({ type: "url_context" });
   }
-  return selected;
+  return { tools: selected, webSearchRequested, webSearchSkippedForQuota };
 }
 
 function extractCitations(steps: Array<Record<string, unknown>> | undefined): Array<{ url: string; title?: string }> {
@@ -256,9 +273,15 @@ export async function streamAssistantReply(
   thinkingSummary: string;
 }> {
   const skipRagForGreeting = isSimplePrompt(input.userMessage);
-  const tools = selectToolsForPrompt(input.userMessage, input.useWebSearch);
-  const model = chooseEffectiveModel(input.model, input.userMessage, tools.length > 0);
-  const thinkingLevel = normalizeThinkingLevel(model, input.thinkingLevel, input.userMessage);
+  const { tools: initialTools, webSearchRequested, webSearchSkippedForQuota } = selectToolsForPrompt(
+    input.userMessage,
+    input.useWebSearch
+  );
+  let activeTools = [...initialTools];
+  let activeModel = chooseEffectiveModel(input.model, input.userMessage, activeTools.length > 0);
+  let activeThinkingLevel = normalizeThinkingLevel(activeModel, input.thinkingLevel, input.userMessage);
+  const tools = activeTools;
+  const model = activeModel;
 
   // Instant cache hit for repeated standalone non-tool, non-RAG, non-time-sensitive simple queries
   const timeSensitive = isTimeSensitivePrompt(input.userMessage);
@@ -356,6 +379,13 @@ export async function streamAssistantReply(
     );
   }
 
+  const WEB_SEARCH_FALLBACK_NOTE =
+    "Live Google Search grounding is temporarily unavailable due to free-tier quota limits; answer directly using your knowledge and the live server date/time, and briefly mention if real-time live figures (like live weather, scores, news, or stock prices) cannot be verified right now.";
+
+  if (webSearchSkippedForQuota) {
+    systemParts.push(WEB_SEARCH_FALLBACK_NOTE);
+  }
+
   const systemInstruction = systemParts.join("\n\n");
 
   // Build multi-turn stateless input steps (keep recent turns compact for fast TTFT)
@@ -396,98 +426,102 @@ export async function streamAssistantReply(
 
   try {
     let loopInput = turnInput;
+    let roundSystemInstruction = systemInstruction;
+    let addedFallbackNote = webSearchSkippedForQuota;
     const maxToolRounds = 3;
 
     for (let round = 0; round < maxToolRounds; round++) {
       if (signal?.aborted) break;
 
       if (round === 0) {
-        callbacks.onStatus(input.useWebSearch ? "Searching web..." : "Writing...");
+        callbacks.onStatus(hasGoogleSearchTool(activeTools) ? "Searching web..." : "Writing...");
       } else {
         callbacks.onStatus("Finalizing answer...");
-      }
-
-      let stream;
-      let activeModel = model;
-      try {
-        stream = await ai.interactions.create({
-          model: activeModel,
-          input: loopInput as never,
-          system_instruction: systemInstruction,
-          ...(tools.length > 0 ? { tools: tools as never } : {}),
-          generation_config: {
-            thinking_level: thinkingLevel,
-          },
-          stream: true,
-          store: false,
-        });
-      } catch (streamErr) {
-        if (isRateLimitError(streamErr) && activeModel !== "gemini-3.5-flash-lite") {
-          activeModel = "gemini-3.5-flash-lite";
-          callbacks.onStatus("Rate limit busy — switching to fast Orbis Lite...");
-          try {
-            stream = await ai.interactions.create({
-              model: activeModel,
-              input: loopInput as never,
-              system_instruction: systemInstruction,
-              generation_config: { thinking_level: "minimal" },
-              stream: true,
-              store: false,
-            });
-          } catch (liteErr) {
-            if (isRateLimitError(liteErr) && tools.length > 0) {
-              // Retry once without grounding tools if tool quota was exhausted
-              stream = await ai.interactions.create({
-                model: "gemini-3.5-flash-lite",
-                input: loopInput as never,
-                system_instruction: systemInstruction,
-                generation_config: { thinking_level: "minimal" },
-                stream: true,
-                store: false,
-              });
-            } else {
-              throw liteErr;
-            }
-          }
-        } else if (isRateLimitError(streamErr) && tools.length > 0) {
-          // Grounded search quota hit: answer cleanly without search tools
-          callbacks.onStatus("Web search quota busy — answering directly...");
-          stream = await ai.interactions.create({
-            model: "gemini-3.5-flash-lite",
-            input: loopInput as never,
-            system_instruction: systemInstruction,
-            generation_config: { thinking_level: "minimal" },
-            stream: true,
-            store: false,
-          });
-        } else {
-          throw streamErr;
-        }
       }
 
       let roundText = "";
       let roundInteraction: Record<string, unknown> | null = null;
       const roundFunctionCalls: Array<{ id: string; name: string; arguments: Record<string, unknown> }> = [];
+      let streamFinished = false;
+      let backoffUsed = false;
 
-      for await (const event of stream) {
+      // Retry covers BOTH ai.interactions.create(...) AND stream iteration so mid-stream 429s never leak as a red alert.
+      for (let attempt = 0; attempt < 4 && !streamFinished; attempt++) {
         if (signal?.aborted) break;
+        roundText = "";
+        roundInteraction = null;
+        try {
+          const stream = await ai.interactions.create({
+            model: activeModel,
+            input: loopInput as never,
+            system_instruction: roundSystemInstruction,
+            ...(activeTools.length > 0 ? { tools: activeTools as never } : {}),
+            generation_config: {
+              thinking_level: activeThinkingLevel,
+            },
+            stream: true,
+            store: false,
+          });
 
-        if (event.event_type === "step.delta") {
-          const delta = event.delta as Record<string, unknown>;
-          if (delta.type === "text" && typeof delta.text === "string" && delta.text.length > 0) {
-            if (!roundText) callbacks.onStatus("");
-            roundText += delta.text;
-            fullText += delta.text;
-            callbacks.onDelta(delta.text);
-          } else if (delta.type === "thought_summary") {
-            const content = delta.content as Record<string, unknown> | undefined;
-            if (content?.type === "text" && typeof content.text === "string") {
-              thinkingSummary += content.text;
-              callbacks.onThinking(thinkingSummary);
+          for await (const event of stream) {
+            if (signal?.aborted) break;
+
+            if (event.event_type === "step.delta") {
+              const delta = event.delta as Record<string, unknown>;
+              if (delta.type === "text" && typeof delta.text === "string" && delta.text.length > 0) {
+                if (!roundText) callbacks.onStatus("");
+                roundText += delta.text;
+                fullText += delta.text;
+                callbacks.onDelta(delta.text);
+              } else if (delta.type === "thought_summary") {
+                const content = delta.content as Record<string, unknown> | undefined;
+                if (content?.type === "text" && typeof content.text === "string") {
+                  thinkingSummary += content.text;
+                  callbacks.onThinking(thinkingSummary);
+                }
+              }
+            } else if (event.event_type === "interaction.completed") {
+              roundInteraction = event.interaction as unknown as Record<string, unknown>;
             }
           }
-        } else if (event.event_type === "interaction.completed") {
-          roundInteraction = event.interaction as unknown as Record<string, unknown>;
+          streamFinished = true;
+        } catch (streamErr) {
+          if (signal?.aborted || roundText.length > 0 || !isRateLimitError(streamErr)) {
+            throw streamErr;
+          }
+
+          if (hasGoogleSearchTool(activeTools)) {
+            markGoogleSearchRateLimited(30);
+            activeTools = stripGoogleSearchTool(activeTools);
+            if (webSearchRequested && !addedFallbackNote) {
+              roundSystemInstruction = `${roundSystemInstruction}\n\n${WEB_SEARCH_FALLBACK_NOTE}`;
+              addedFallbackNote = true;
+            }
+            callbacks.onStatus("Live web search busy — answering directly...");
+            continue;
+          }
+
+          if (activeTools.some((t) => t.type === "url_context")) {
+            activeTools = activeTools.filter((t) => t.type !== "url_context");
+            callbacks.onStatus("URL tool busy — answering directly...");
+            continue;
+          }
+
+          if (activeModel !== "gemini-3.5-flash-lite") {
+            activeModel = "gemini-3.5-flash-lite";
+            activeThinkingLevel = "minimal";
+            callbacks.onStatus("Switching to fast Orbis Lite...");
+            continue;
+          }
+
+          if (!backoffUsed) {
+            backoffUsed = true;
+            callbacks.onStatus("Retrying briefly...");
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            continue;
+          }
+
+          throw streamErr;
         }
       }
 
@@ -544,12 +578,12 @@ export async function streamAssistantReply(
     }
 
     if (cacheKey && !signal?.aborted && toolCalls.length === 0 && ragChunks.length === 0 && fullText.trim()) {
-      setCachedReply(cacheKey, fullText, model);
+      setCachedReply(cacheKey, fullText, activeModel);
     }
 
     return {
       fullText,
-      model,
+      model: activeModel,
       sources: allSources,
       toolCalls,
       ragChunks,

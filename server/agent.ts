@@ -1,4 +1,4 @@
-import { createInteractionSafe, formatGeminiError } from "./gemini_client.ts";
+import { createInteractionSafe, formatGeminiError, isGoogleSearchAvailable } from "./gemini_client.ts";
 import { executeTool } from "./tools.ts";
 import { retrieveRelevantChunks } from "./rag.ts";
 import { generate3DModel, type CreationRecord } from "./studio.ts";
@@ -159,15 +159,25 @@ User Goal: ${cleanGoal}`;
         steps.push({ id: i + 1, title: plan.title, tool: plan.tool, input: plan.input, status: "done", output });
         transcriptParts.push(`${plan.title}: ${output.slice(0, 500)}`);
       } else if (plan.tool === "web_search") {
+        const searchAvailable = isGoogleSearchAvailable();
         const searchRes = await createInteractionSafe({
           model: "gemini-3.5-flash-lite",
-          input: `Search and summarize factual findings concisely for: ${plan.input}`,
-          tools: [{ type: "google_search" }],
+          input: searchAvailable
+            ? `Search and summarize factual findings concisely for: ${plan.input}`
+            : `Live Google Search grounding is temporarily unavailable on the free-tier API key. Answer directly and concisely from general knowledge, and note if live real-time data cannot be verified: ${plan.input}`,
+          ...(searchAvailable ? { tools: [{ type: "google_search" }] } : {}),
           generation_config: { thinking_level: "minimal" },
           store: false,
         });
         const output = (searchRes.output_text ?? "").trim() || "No web results returned.";
-        steps.push({ id: i + 1, title: plan.title, tool: plan.tool, input: plan.input, status: "done", output });
+        steps.push({
+          id: i + 1,
+          title: plan.title,
+          tool: plan.tool,
+          input: plan.input,
+          status: searchAvailable ? "done" : "recovered",
+          output,
+        });
         transcriptParts.push(`${plan.title}: ${output.slice(0, 600)}`);
       } else if (plan.tool === "3d_model" || plan.tool === "architecture") {
         const category = plan.tool === "architecture" ? "architecture_builder" : "objects";
