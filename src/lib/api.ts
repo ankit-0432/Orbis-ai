@@ -530,6 +530,7 @@ export interface StreamHandlers {
     ragChunks: RagChunkRef[];
     artifacts?: ChatArtifact[];
     thinkingSummary: string;
+    memoriesSaved?: MemoryItem[];
   }) => void;
   onError?: (message: string) => void;
 }

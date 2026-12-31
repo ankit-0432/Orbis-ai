@@ -35,6 +35,7 @@ import type {
 } from "./types";
 import { CHAT_CATEGORIES } from "./types";
 import { api, streamChat } from "./lib/api";
+import { initEloSdk, setEloUser } from "./lib/elo";
 import { ChatView } from "./components/ChatView";
 import { HistoryView } from "./components/HistoryView";
 import { Studio3DView } from "./components/Studio3DView";
@@ -97,7 +98,48 @@ export default function App() {
     });
   };
 
-  const [view, setView] = useState<AppView>("chat");
+  const VALID_APP_VIEWS = useMemo(
+    () =>
+      new Set<AppView>([
+        "chat",
+        "agent",
+        "history",
+        "studio3d",
+        "studio2d",
+        "image_studio",
+        "college",
+        "documents",
+        "memory",
+        "settings",
+      ]),
+    []
+  );
+
+  const [view, setView] = useState<AppView>(() => {
+    try {
+      const saved = window.localStorage.getItem("orbis_active_view") as AppView | null;
+      if (
+        saved &&
+        [
+          "chat",
+          "agent",
+          "history",
+          "studio3d",
+          "studio2d",
+          "image_studio",
+          "college",
+          "documents",
+          "memory",
+          "settings",
+        ].includes(saved)
+      ) {
+        return saved;
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    return "chat";
+  });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -170,6 +212,31 @@ export default function App() {
     setSearchHistory(searchRes.history);
   }, []);
 
+  // Persist active tab & active conversation ID (UI state only) so page refreshes stay right where you left off
+  useEffect(() => {
+    if (booting) return;
+    try {
+      if (VALID_APP_VIEWS.has(view)) {
+        window.localStorage.setItem("orbis_active_view", view);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [view, booting, VALID_APP_VIEWS]);
+
+  useEffect(() => {
+    if (booting) return;
+    try {
+      if (activeConvId) {
+        window.localStorage.setItem("orbis_active_conv_id", activeConvId);
+      } else {
+        window.localStorage.removeItem("orbis_active_conv_id");
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }, [activeConvId, booting]);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -178,7 +245,37 @@ export default function App() {
         if (!active) return;
         setMeta(metaRes);
         setUser(userRes);
+        setEloUser(userRes.id);
+        void initEloSdk();
         await refreshWorkspaceData();
+
+        // Restore last open conversation cleanly after refresh
+        let savedConvId: string | null = null;
+        try {
+          savedConvId = window.localStorage.getItem("orbis_active_conv_id");
+        } catch {
+          savedConvId = null;
+        }
+        if (savedConvId && active) {
+          try {
+            const convData = await api.getConversation(savedConvId);
+            if (!active) return;
+            setActiveConvId(convData.conversation.id);
+            setMessages(convData.messages);
+            if (convData.conversation.model) {
+              setSelectedModel(convData.conversation.model);
+            }
+            setUseWebSearch(Boolean(convData.conversation.use_web_search));
+            setUseRag(Boolean(convData.conversation.use_rag));
+          } catch {
+            // Conversation was deleted or belongs to a different account; clear silently
+            try {
+              window.localStorage.removeItem("orbis_active_conv_id");
+            } catch {
+              // ignore
+            }
+          }
+        }
       } catch (err) {
         if (!active) return;
         setErrorBanner(err instanceof Error ? err.message : "Failed to initialize workspace.");
@@ -463,7 +560,7 @@ export default function App() {
               )
             );
           },
-          onDone: ({ assistantMessageId, sources, toolCalls, ragChunks, artifacts, thinkingSummary, title }) => {
+          onDone: ({ assistantMessageId, sources, toolCalls, ragChunks, artifacts, thinkingSummary, title, memoriesSaved }) => {
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === tempAssistantId
@@ -481,6 +578,12 @@ export default function App() {
                   : m
               )
             );
+            if (memoriesSaved && memoriesSaved.length > 0) {
+              void api
+                .listMemories()
+                .then((r) => setMemories(r.memories))
+                .catch(() => {});
+            }
             if (resolvedConvId) {
               setConversations((prev) =>
                 prev
@@ -545,16 +648,30 @@ export default function App() {
 
   const handleAuthenticated = async (nextUser: UserProfile) => {
     setUser(nextUser);
+    setEloUser(nextUser.id);
     setActiveConvId(null);
     setMessages([]);
+    try {
+      window.localStorage.removeItem("orbis_active_conv_id");
+    } catch {
+      // ignore
+    }
     await refreshWorkspaceData();
   };
 
   const handleLogout = async () => {
     const freshGuest = await api.logout();
     setUser(freshGuest);
+    setEloUser(null);
     setActiveConvId(null);
     setMessages([]);
+    try {
+      window.localStorage.removeItem("orbis_active_conv_id");
+      window.localStorage.removeItem("orbis_chat_draft");
+      window.localStorage.removeItem("orbis_active_view");
+    } catch {
+      // ignore
+    }
     await refreshWorkspaceData();
     setView("chat");
   };
@@ -1028,6 +1145,7 @@ export default function App() {
           {view === "chat" && (
             <ChatView
               messages={messages}
+              conversationId={activeConvId}
               isStreaming={isStreaming}
               newYearTheme={newYearTheme}
               onSendMessage={(text, imageAttachment) =>

@@ -30,6 +30,7 @@ import type { ChatMessage, CreationItem, DocumentItem } from "../types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { ChatArtifacts } from "./ChatArtifacts";
 import { NewYearCountdownBanner } from "./NewYearCountdownBanner";
+import { EloChatAd } from "./EloChatAd";
 import { api } from "../lib/api";
 
 interface ChatImageAttachment {
@@ -40,6 +41,7 @@ interface ChatImageAttachment {
 
 interface ChatViewProps {
   messages: ChatMessage[];
+  conversationId?: string | null;
   isStreaming: boolean;
   newYearTheme?: boolean;
   onSendMessage: (text: string, imageAttachment?: ChatImageAttachment) => void;
@@ -215,6 +217,7 @@ function MessageMetaPanels({ message }: { message: ChatMessage }) {
 
 export function ChatView({
   messages,
+  conversationId,
   isStreaming,
   newYearTheme = true,
   onSendMessage,
@@ -233,7 +236,13 @@ export function ChatView({
   onDismissError,
   onOpenCreation,
 }: ChatViewProps) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem("orbis_chat_draft") ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
@@ -323,6 +332,12 @@ export function ChatView({
   }, [attachedImg]);
 
   useEffect(() => {
+    try {
+      if (draft) window.localStorage.setItem("orbis_chat_draft", draft);
+      else window.localStorage.removeItem("orbis_chat_draft");
+    } catch {
+      // ignore storage restrictions
+    }
     if (!textareaRef.current) return;
     textareaRef.current.style.height = "auto";
     textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
@@ -829,6 +844,11 @@ export function ChatView({
                 </div>
               );
             })}
+            <EloChatAd
+              messages={messages}
+              conversationId={conversationId}
+              isStreaming={isStreaming}
+            />
             <div ref={endRef} />
           </div>
         )}

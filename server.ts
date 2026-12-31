@@ -26,8 +26,12 @@ import {
   clearAllMemories,
   createMemory,
   deleteMemory,
+  extractQuickMemoriesFromText,
+  extractSmartMemoriesWithAI,
   listMemories,
   updateMemory,
+  upsertExtractedMemory,
+  type MemoryRecord,
 } from "./server/memory.ts";
 import {
   deleteDocument,
@@ -467,6 +471,7 @@ app.delete("/api/conversations/:id", requireAuth, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 app.post("/api/chat/stream", requireAuth, async (req, res) => {
   const userId = (req as AuthedRequest).user!.id;
+  const userName = (req as AuthedRequest).user?.name;
   const rawMessage = typeof req.body?.message === "string" ? req.body.message.trim() : "";
   const convIdInput = typeof req.body?.conversationId === "string" ? req.body.conversationId : "";
   const editFromMessageId =
@@ -679,6 +684,23 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     const turnStartedAt = Date.now();
     const collectedArtifacts: ChatArtifact[] = [];
 
+    // Automatic persistent memory extraction (saves name, preferences, goals, facts across all chats & devices)
+    const memoriesSaved: MemoryRecord[] = [];
+    let smartMemoryPromise: Promise<MemoryRecord[]> = Promise.resolve([]);
+    if (!regenerate && rawMessage) {
+      const quickCandidates = extractQuickMemoriesFromText(rawMessage);
+      for (const candidate of quickCandidates) {
+        try {
+          const rec = await upsertExtractedMemory(userId, candidate);
+          if (rec) memoriesSaved.push(rec);
+        } catch {
+          // ignore non-critical memory upsert error
+        }
+      }
+      // Run Gemini Flash-Lite extraction in parallel so chat latency stays fast
+      smartMemoryPromise = extractSmartMemoriesWithAI(userId, rawMessage, 3500).catch(() => []);
+    }
+
     if (intent.kind !== "chat") {
       const universal = await executeUniversalIntent({
         intent,
@@ -716,6 +738,12 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
           assistantCreatedAt,
           convId,
         ]);
+        flushDatabase();
+
+        const smartSaved = await smartMemoryPromise;
+        for (const m of smartSaved) {
+          if (!memoriesSaved.some((x) => x.id === m.id)) memoriesSaved.push(m);
+        }
 
         sendEvent("done", {
           conversationId: convId,
@@ -726,6 +754,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
           ragChunks: [],
           artifacts: collectedArtifacts,
           thinkingSummary: "",
+          memoriesSaved,
         });
         return;
       }
@@ -812,6 +841,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     const result = await streamAssistantReply(
       {
         userId,
+        userName,
         history: existingMessages.map((m) => ({ role: m.role, content: m.content })),
         userMessage: effectiveUserMessage,
         model,
@@ -859,6 +889,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
       assistantCreatedAt,
       convId,
     ]);
+    flushDatabase();
     void recordUsageEvent({
       userId,
       eventType: "chat_stream",
@@ -866,6 +897,11 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
       status: controller.signal.aborted ? "aborted" : "ok",
       durationMs: Date.now() - turnStartedAt,
     });
+
+    const smartSaved = await smartMemoryPromise;
+    for (const m of smartSaved) {
+      if (!memoriesSaved.some((x) => x.id === m.id)) memoriesSaved.push(m);
+    }
 
     sendEvent("done", {
       conversationId: convId,
@@ -876,6 +912,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
       ragChunks: result.ragChunks,
       artifacts: collectedArtifacts,
       thinkingSummary: result.thinkingSummary,
+      memoriesSaved,
     });
   } catch (err) {
     const formatted = formatGeminiError(err);

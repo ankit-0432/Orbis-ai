@@ -8,7 +8,7 @@ import {
   stripGoogleSearchTool,
 } from "./gemini_client.ts";
 import { ASTRA_FUNCTION_TOOLS, executeTool, type ToolCallLog } from "./tools.ts";
-import { getRelevantMemoryContext } from "./memory.ts";
+import { getRelevantMemoryContext, isPersonalContextPrompt } from "./memory.ts";
 import { retrieveRelevantChunks, type RetrievedChunk } from "./rag.ts";
 
 export interface ModelOption {
@@ -68,6 +68,7 @@ export const PERSONALITY_PRESETS: Record<string, { label: string; prompt: string
 
 export interface ChatTurnInput {
   userId: string;
+  userName?: string;
   history: Array<{ role: string; content: string }>;
   userMessage: string;
   model: string;
@@ -293,15 +294,18 @@ export async function streamAssistantReply(
 
   // Instant cache hit for repeated standalone non-tool, non-RAG, non-time-sensitive simple queries
   const timeSensitive = isTimeSensitivePrompt(input.userMessage);
+  const personalContext = isPersonalContextPrompt(input.userMessage);
   const canCache =
     !hasExternalSearch &&
     !timeSensitive &&
+    !personalContext &&
+    !input.attachedImage &&
     input.history.length === 0 &&
     tools.length === 0 &&
     !input.useRag &&
     input.userMessage.trim().length < 240;
   const cacheKey = canCache
-    ? `${input.personality}|${model}|${input.userMessage.trim().toLowerCase()}`
+    ? `${input.userId}|${input.personality}|${model}|${input.userMessage.trim().toLowerCase()}`
     : "";
   if (cacheKey) {
     const cached = getCachedReply(cacheKey);
@@ -356,7 +360,7 @@ export async function streamAssistantReply(
   }
 
   const [memoryContext, ragChunksResult] = await Promise.all([
-    getRelevantMemoryContext(input.userId, input.userMessage),
+    getRelevantMemoryContext(input.userId, input.userMessage, 16, input.userName),
     shouldSearchRag
       ? retrieveRelevantChunks(input.userId, input.userMessage, input.ragTopK).catch((err) => {
           console.warn("RAG retrieval skipped:", err);

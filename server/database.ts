@@ -43,6 +43,29 @@ export function flushDatabase(): void {
   persistDatabaseNow();
 }
 
+let shutdownHooksAttached = false;
+function attachShutdownHooks(): void {
+  if (shutdownHooksAttached) return;
+  shutdownHooksAttached = true;
+  const safeFlush = () => {
+    try {
+      if (dbInstance) flushDatabase();
+    } catch {
+      // ignore shutdown flush errors
+    }
+  };
+  process.on("beforeExit", safeFlush);
+  process.on("SIGINT", () => {
+    safeFlush();
+    process.exit(0);
+  });
+  process.on("SIGTERM", () => {
+    safeFlush();
+    process.exit(0);
+  });
+}
+attachShutdownHooks();
+
 export async function getDb(): Promise<Database> {
   if (dbInstance) return dbInstance;
 

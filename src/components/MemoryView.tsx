@@ -80,7 +80,7 @@ export function MemoryView({ memories, onRefreshMemories }: MemoryViewProps) {
               Memory
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Active items are retrieved automatically to personalize Orbis responses across all chats.
+              Facts you share in chat (like your name, preferences, and goals) are saved automatically and recalled across all your chats and signed-in devices.
             </p>
           </div>
           <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400">
