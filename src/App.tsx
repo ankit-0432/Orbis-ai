@@ -48,6 +48,7 @@ import { AuthModal } from "./components/AuthModal";
 import { ImageStudioView } from "./components/ImageStudioView";
 import { AgentView } from "./components/AgentView";
 import { NewYearBackdrop } from "./components/NewYearBackdrop";
+import { NewYearSidebarCountdown } from "./components/NewYearCountdownBanner";
 
 function groupConversationsByDate(list: ConversationSummary[]) {
   const now = new Date();
@@ -613,7 +614,13 @@ export default function App() {
   ];
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full bg-white dark:bg-[#0b1120] border-r border-slate-200 dark:border-[#1d2842]">
+    <div
+      className={`flex flex-col h-full ${
+        newYearTheme
+          ? "ny-sidebar-surface"
+          : "bg-white dark:bg-[#0b1120] border-r border-slate-200 dark:border-[#1d2842]"
+      }`}
+    >
       {/* Brand + New Chat */}
       <div className="p-3.5 space-y-3 shrink-0">
         <div className="flex items-center justify-between gap-2 px-1">
@@ -626,7 +633,11 @@ export default function App() {
               src="/src/assets/images/astra_emblem_1798398407803.jpg"
               alt="Orbis AI"
               referrerPolicy="no-referrer"
-              className="w-7 h-7 rounded-lg object-cover border border-slate-200 dark:border-[#1d2842]"
+              className={`w-7 h-7 rounded-lg object-cover border ${
+                newYearTheme
+                  ? "border-[#f3d17a]/60 shadow-[0_0_12px_-3px_rgba(34,211,238,0.5)]"
+                  : "border-slate-200 dark:border-[#1d2842]"
+              }`}
             />
             <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap inline-flex items-baseline gap-1.5">
               <span>Orbis</span>
@@ -650,11 +661,17 @@ export default function App() {
         <button
           type="button"
           onClick={startNewChat}
-          className="w-full h-10 px-3.5 rounded-xl flex items-center justify-center gap-2 text-sm font-medium bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 text-white transition-all whitespace-nowrap cursor-pointer"
+          className={`w-full h-10 px-3.5 rounded-xl flex items-center justify-center gap-2 text-sm font-medium text-white transition-all whitespace-nowrap cursor-pointer ${
+            newYearTheme
+              ? "ny-btn-primary"
+              : "bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500"
+          }`}
         >
           <MessageSquarePlus className="w-4 h-4 shrink-0" />
           <span>New Chat</span>
         </button>
+
+        {newYearTheme && <NewYearSidebarCountdown />}
 
         {/* Quick Search + Category Filter */}
         <div className="space-y-1.5">
@@ -702,10 +719,12 @@ export default function App() {
                     <div
                       key={conv.id}
                       onClick={() => void loadConversation(conv.id)}
-                      className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-sm transition-colors cursor-pointer ${
+                      className={`group flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-sm transition-all cursor-pointer ${
                         active
-                          ? "bg-slate-100 dark:bg-[#16213a] text-slate-900 dark:text-white font-medium"
-                          : "text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-[#111a2e]"
+                          ? newYearTheme
+                            ? "bg-gradient-to-r from-violet-600/25 via-indigo-600/18 to-cyan-500/15 text-slate-900 dark:text-white font-medium border border-[#f3d17a]/25"
+                            : "bg-slate-100 dark:bg-[#16213a] text-slate-900 dark:text-white font-medium"
+                          : "text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-white/[0.06]"
                       }`}
                     >
                       <span className="truncate text-[13px]">{conv.title}</span>
@@ -727,7 +746,13 @@ export default function App() {
       </div>
 
       {/* Workspace Navigation */}
-      <div className="px-3 py-2.5 border-t border-slate-200 dark:border-[#1d2842] space-y-0.5 shrink-0">
+      <div
+        className={`px-3 py-2.5 border-t space-y-0.5 shrink-0 ${
+          newYearTheme
+            ? "border-[#f3d17a]/20"
+            : "border-slate-200 dark:border-[#1d2842]"
+        }`}
+      >
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = view === item.id;
@@ -739,10 +764,12 @@ export default function App() {
                 setView(item.id);
                 setMobileMenuOpen(false);
               }}
-              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-[13px] font-medium transition-all cursor-pointer ${
                 isActive
-                  ? "bg-blue-600/12 text-blue-700 dark:text-blue-300"
-                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#111a2e]"
+                  ? newYearTheme
+                    ? "bg-gradient-to-r from-violet-600/25 via-purple-600/18 to-cyan-500/15 text-violet-700 dark:text-[#f3d17a] border border-[#f3d17a]/25"
+                    : "bg-blue-600/12 text-blue-700 dark:text-blue-300"
+                  : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]"
               }`}
             >
               <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -750,7 +777,13 @@ export default function App() {
                 <span>{item.label}</span>
               </span>
               {typeof item.count === "number" && item.count > 0 && (
-                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                <span
+                  className={`text-[11px] font-mono tabular-nums ${
+                    isActive && newYearTheme
+                      ? "text-cyan-600 dark:text-cyan-300"
+                      : "text-slate-400"
+                  }`}
+                >
                   {item.count}
                 </span>
               )}
@@ -760,7 +793,13 @@ export default function App() {
       </div>
 
       {/* Account Footer */}
-      <div className="p-3 border-t border-slate-200 dark:border-[#1d2842] shrink-0">
+      <div
+        className={`p-3 border-t shrink-0 ${
+          newYearTheme
+            ? "border-[#f3d17a]/20"
+            : "border-slate-200 dark:border-[#1d2842]"
+        }`}
+      >
         <button
           type="button"
           onClick={() => {
@@ -768,9 +807,15 @@ export default function App() {
             else setView("settings");
             setMobileMenuOpen(false);
           }}
-          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-[#111a2e] transition-colors cursor-pointer text-left"
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer text-left"
         >
-          <div className="w-7 h-7 rounded-full bg-gradient-to-br from-blue-600/25 to-violet-600/25 flex items-center justify-center text-blue-600 dark:text-blue-300 shrink-0">
+          <div
+            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+              newYearTheme
+                ? "bg-gradient-to-br from-violet-600/35 via-amber-400/25 to-cyan-400/30 border border-[#f3d17a]/35 text-[#f3d17a]"
+                : "bg-gradient-to-br from-blue-600/25 to-violet-600/25 text-blue-600 dark:text-blue-300"
+            }`}
+          >
             <User className="w-3.5 h-3.5" />
           </div>
           <div className="min-w-0 flex-1">
@@ -833,10 +878,10 @@ export default function App() {
       <div className="relative z-10 flex-1 flex flex-col min-w-0 h-full">
         {/* Top Bar */}
         <header
-          className={`h-14 shrink-0 px-4 flex items-center justify-between gap-4 border-b bg-white/80 dark:bg-[#060a14]/85 backdrop-blur-md transition-colors ${
+          className={`h-14 shrink-0 px-4 flex items-center justify-between gap-4 backdrop-blur-md transition-colors ${
             newYearTheme
-              ? "border-amber-500/25 dark:border-[#d4a638]/25"
-              : "border-slate-200 dark:border-[#1d2842]"
+              ? "ny-header-bar"
+              : "border-b border-slate-200 dark:border-[#1d2842] bg-white/80 dark:bg-[#060a14]/85"
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">

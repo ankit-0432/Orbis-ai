@@ -206,12 +206,14 @@
     opacity: 0.7;
   }
   .ny-mote,
-  .ny-shimmer-text {
+  .ny-shimmer-text,
+  .ny-banner-card::before {
     animation: none;
   }
 }
 
-/* Subtle New Year 2027 champagne-gold edition styles */
+/* Premium New Year 2027 Celebration Palette:
+   Midnight Blue (#050918) · Royal Purple (#6d28d9) · Luxury Gold (#f3d17a) · Neon Cyan (#22d3ee) */
 @keyframes ny-float {
   0%, 100% {
     transform: translateY(0) scale(0.92);
@@ -241,27 +243,106 @@
 .ny-shimmer-text {
   background-image: linear-gradient(
     90deg,
-    #b4831f 0%,
-    #f1d483 30%,
-    #fff3cf 50%,
-    #d4a638 72%,
-    #b4831f 100%
+    #f3d17a 0%,
+    #fff4cf 24%,
+    #22d3ee 50%,
+    #c084fc 74%,
+    #f3d17a 100%
   );
-  background-size: 200% auto;
+  background-size: 220% auto;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: ny-shimmer 7s linear infinite;
+  animation: ny-shimmer 6.5s linear infinite;
 }
 
 html:not(.dark) .ny-shimmer-text {
   background-image: linear-gradient(
     90deg,
-    #8f6210 0%,
-    #c6911e 35%,
-    #e0b142 50%,
-    #a87515 72%,
-    #8f6210 100%
+    #a16e0d 0%,
+    #6d28d9 38%,
+    #0891b2 68%,
+    #a16e0d 100%
   );
 }
+
+.ny-text-glow {
+  filter: drop-shadow(0 0 18px rgba(243, 209, 122, 0.28))
+    drop-shadow(0 0 28px rgba(34, 211, 238, 0.14));
+}
+
+.ny-banner-card {
+  background: linear-gradient(
+    135deg,
+    rgba(9, 14, 38, 0.96) 0%,
+    rgba(35, 16, 74, 0.94) 52%,
+    rgba(6, 26, 48, 0.96) 100%
+  );
+  border: 1px solid rgba(243, 209, 122, 0.38);
+  box-shadow:
+    0 18px 46px -20px rgba(109, 40, 217, 0.55),
+    0 0 0 1px rgba(34, 211, 238, 0.12) inset,
+    0 0 32px -12px rgba(243, 209, 122, 0.24);
+}
+
+.ny-sidebar-surface {
+  background: linear-gradient(
+    180deg,
+    rgba(7, 11, 30, 0.98) 0%,
+    rgba(18, 12, 42, 0.97) 55%,
+    rgba(6, 15, 34, 0.98) 100%
+  );
+  border-right: 1px solid rgba(243, 209, 122, 0.22);
+}
+
+html:not(.dark) .ny-sidebar-surface {
+  background: linear-gradient(180deg, #faf8ff 0%, #f4f7fc 60%, #f8fafc 100%);
+  border-right: 1px solid rgba(109, 40, 217, 0.18);
+}
+
+.ny-sidebar-card {
+  background: linear-gradient(
+    135deg,
+    rgba(109, 40, 217, 0.16) 0%,
+    rgba(5, 9, 24, 0.86) 55%,
+    rgba(34, 211, 238, 0.12) 100%
+  );
+  border: 1px solid rgba(243, 209, 122, 0.28);
+}
+
+html:not(.dark) .ny-sidebar-card {
+  background: linear-gradient(
+    135deg,
+    rgba(109, 40, 217, 0.08) 0%,
+    rgba(255, 255, 255, 0.95) 55%,
+    rgba(6, 182, 212, 0.08) 100%
+  );
+  border: 1px solid rgba(212, 175, 55, 0.35);
+}
+
+.ny-header-bar {
+  border-bottom: 1px solid transparent;
+  background-image: linear-gradient(to right, rgba(6, 10, 26, 0.92), rgba(20, 13, 46, 0.92), rgba(6, 14, 32, 0.92)),
+    linear-gradient(90deg, rgba(109, 40, 217, 0.65), rgba(243, 209, 122, 0.75), rgba(34, 211, 238, 0.65));
+  background-origin: border-box;
+  background-clip: padding-box, border-box;
+}
+
+html:not(.dark) .ny-header-bar {
+  background-image: linear-gradient(to right, rgba(255, 255, 255, 0.9), rgba(248, 245, 255, 0.9), rgba(240, 252, 255, 0.9)),
+    linear-gradient(90deg, rgba(109, 40, 217, 0.45), rgba(212, 175, 55, 0.6), rgba(6, 182, 212, 0.45));
+}
+
+.ny-btn-primary {
+  background: linear-gradient(110deg, #6d28d9 0%, #4f46e5 42%, #0891b2 100%);
+  border: 1px solid rgba(243, 209, 122, 0.35);
+  box-shadow: 0 6px 22px -8px rgba(109, 40, 217, 0.65), 0 0 12px -6px rgba(34, 211, 238, 0.5);
+  transition: transform 160ms ease, filter 160ms ease, box-shadow 160ms ease;
+}
+
+.ny-btn-primary:hover {
+  filter: brightness(1.09);
+  box-shadow: 0 8px 26px -6px rgba(109, 40, 217, 0.78), 0 0 18px -4px rgba(34, 211, 238, 0.6);
+}
+
 

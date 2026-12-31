@@ -29,6 +29,7 @@ import {
 import type { ChatMessage, CreationItem, DocumentItem } from "../types";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { ChatArtifacts } from "./ChatArtifacts";
+import { NewYearCountdownBanner } from "./NewYearCountdownBanner";
 import { api } from "../lib/api";
 
 interface ChatImageAttachment {
@@ -541,67 +542,52 @@ export function ChatView({
       {/* Scrollable conversation viewport */}
       <div className="flex-1 overflow-y-auto min-h-0">
         {messages.length === 0 ? (
-          <div className="min-h-full flex flex-col items-center justify-center px-6 py-8 max-w-3xl mx-auto">
-            {/* Live Date, Day & Time */}
-            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-300 mb-3">
-              <Calendar className={`w-3.5 h-3.5 ${newYearTheme ? "text-amber-500 dark:text-[#f1d483]" : "text-blue-500"}`} />
-              <span>{dayDateLabel}</span>
-              <span className="text-slate-300 dark:text-slate-600">·</span>
-              <span className="tabular-nums text-slate-500 dark:text-slate-400">{timeLabel}</span>
-            </div>
-
-            {newYearTheme && (
-              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-700/80 dark:text-[#f1d483]/85 mb-2 text-center">
-                {occasionSubtitle}
-              </div>
-            )}
-
-            <div
-              className={`w-14 h-14 rounded-2xl overflow-hidden shadow-lg mb-4 bg-[#060a14] border ${
-                newYearTheme
-                  ? "border-amber-400/50 shadow-amber-500/10"
-                  : "border-slate-200 dark:border-[#1d2842]"
-              }`}
-            >
-              <img
-                src="/src/assets/images/astra_emblem_1798398407803.jpg"
-                alt="Orbis AI emblem"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            </div>
-
+          <div className="min-h-full flex flex-col items-center justify-center px-4 sm:px-6 py-7 max-w-3xl mx-auto">
             {newYearTheme ? (
-              <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-center text-balance mb-2 ny-shimmer-text">
-                Happy New Year 2027
-              </h1>
+              <NewYearCountdownBanner
+                dayDateLabel={dayDateLabel}
+                timeLabel={timeLabel}
+              />
             ) : (
-              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white text-center text-balance mb-2">
-                What should we build or solve today?
-              </h1>
+              <>
+                <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-300 mb-3">
+                  <Calendar className="w-3.5 h-3.5 text-blue-500" />
+                  <span>{dayDateLabel}</span>
+                  <span className="text-slate-300 dark:text-slate-600">·</span>
+                  <span className="tabular-nums text-slate-500 dark:text-slate-400">{timeLabel}</span>
+                </div>
+                <div className="w-14 h-14 rounded-2xl overflow-hidden shadow-lg mb-4 bg-[#060a14] border border-slate-200 dark:border-[#1d2842]">
+                  <img
+                    src="/src/assets/images/astra_emblem_1798398407803.jpg"
+                    alt="Orbis AI emblem"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white text-center text-balance mb-2">
+                  What should we build or solve today?
+                </h1>
+                <p className="text-sm sm:text-[0.95rem] text-slate-500 dark:text-slate-400 text-center max-w-xl mb-6 leading-relaxed">
+                  Ask questions, write production code, analyze uploaded documents, search the live web, or switch to hands-free voice mode.
+                </p>
+              </>
             )}
-
-            <p className="text-sm sm:text-[0.95rem] text-slate-500 dark:text-slate-400 text-center max-w-xl mb-6 leading-relaxed">
-              {newYearTheme
-                ? "Wishing you clarity, focus, and bold progress ahead. What is your agenda today?"
-                : "Ask questions, write production code, analyze uploaded documents, search the live web, or switch to hands-free voice mode."}
-            </p>
 
             {/* Today's Agenda Quick Card (persists per date in localStorage) */}
             <div
-              className={`w-full rounded-2xl border p-3.5 sm:p-4 mb-6 transition-colors ${
+              className={`w-full rounded-2xl border p-3.5 sm:p-4 mb-5 transition-colors backdrop-blur-sm ${
                 newYearTheme
-                  ? "border-amber-400/30 dark:border-[#d4a638]/30 bg-white/90 dark:bg-[#0b1120]/90"
+                  ? "border-[#f3d17a]/30 bg-white/90 dark:bg-gradient-to-r dark:from-[#09102a]/92 dark:via-[#140d33]/92 dark:to-[#07182d]/92 shadow-[0_10px_28px_-18px_rgba(34,211,238,0.4)]"
                   : "border-slate-200 dark:border-[#1d2842] bg-white dark:bg-[#0b1120]"
               }`}
             >
               <div className="flex items-center justify-between gap-2 mb-2">
                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                  <Sparkles className={`w-3.5 h-3.5 ${newYearTheme ? "text-amber-500 dark:text-[#f1d483]" : "text-blue-500"}`} />
+                  <Sparkles className={`w-3.5 h-3.5 ${newYearTheme ? "text-[#f3d17a]" : "text-blue-500"}`} />
                   <span>What is your agenda today?</span>
                 </span>
                 {agendaSaved && (
-                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  <span className="text-[11px] font-medium text-cyan-600 dark:text-cyan-300">
                     Saved
                   </span>
                 )}
@@ -618,7 +604,7 @@ export function ChatView({
                     }
                   }}
                   placeholder="Write your main goal, study plan, or tasks for today..."
-                  className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-[#1d2842] bg-slate-50 dark:bg-[#070d1a] text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-amber-500/60"
+                  className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-[#2a3358] bg-slate-50 dark:bg-[#050918]/85 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-cyan-400/70"
                 />
                 <button
                   type="button"
@@ -629,7 +615,11 @@ export function ChatView({
                     onSendMessage(`Here is my agenda for today (${dayDateLabel}): ${text}. Help me plan it into clear, focused steps and get started.`);
                   }}
                   disabled={!todayAgenda.trim()}
-                  className="h-9 px-4 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500 disabled:opacity-40 transition-all whitespace-nowrap cursor-pointer shrink-0"
+                  className={`h-9 px-4 rounded-lg text-xs font-semibold text-white disabled:opacity-40 transition-all whitespace-nowrap cursor-pointer shrink-0 ${
+                    newYearTheme
+                      ? "ny-btn-primary"
+                      : "bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500"
+                  }`}
                 >
                   Plan Today
                 </button>
@@ -647,14 +637,14 @@ export function ChatView({
                       if (item.enableSearch && !useWebSearch) onToggleWebSearch();
                       onSendMessage(item.prompt);
                     }}
-                    className={`group text-left p-4 rounded-xl border transition-all cursor-pointer bg-white/90 dark:bg-[#0b1120]/90 ${
+                    className={`group text-left p-4 rounded-xl border transition-all cursor-pointer backdrop-blur-sm ${
                       newYearTheme
-                        ? "border-slate-200 dark:border-[#1d2842] hover:border-amber-400/60 dark:hover:border-[#d4a638]/55 hover:bg-amber-50/30 dark:hover:bg-[#111a2e]"
-                        : "border-slate-200 dark:border-[#1d2842] hover:border-blue-400/60 dark:hover:border-blue-500/50 hover:bg-slate-50 dark:hover:bg-[#111a2e]"
+                        ? "border-slate-200 dark:border-[#2a3358]/80 bg-white/90 dark:bg-gradient-to-br dark:from-[#09102a]/90 dark:via-[#120d2e]/88 dark:to-[#07192d]/88 hover:border-cyan-400/55 dark:hover:border-[#f3d17a]/55 hover:shadow-[0_8px_24px_-12px_rgba(109,40,217,0.55)]"
+                        : "border-slate-200 dark:border-[#1d2842] bg-white/90 dark:bg-[#0b1120]/90 hover:border-blue-400/60 dark:hover:border-blue-500/50 hover:bg-slate-50 dark:hover:bg-[#111a2e]"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 mb-1.5">
-                      <Icon className={`w-4 h-4 shrink-0 ${newYearTheme ? "text-amber-600 dark:text-[#f1d483]" : "text-blue-600 dark:text-blue-400"}`} />
+                      <Icon className={`w-4 h-4 shrink-0 ${newYearTheme ? "text-cyan-600 dark:text-[#22d3ee]" : "text-blue-600 dark:text-blue-400"}`} />
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {item.title}
                       </span>
@@ -1071,7 +1061,7 @@ export function ChatView({
                     title="Send message"
                     className={`h-8 w-8 rounded-lg inline-flex items-center justify-center text-white disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer ${
                       newYearTheme
-                        ? "bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500"
+                        ? "ny-btn-primary"
                         : "bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500"
                     }`}
                   >
