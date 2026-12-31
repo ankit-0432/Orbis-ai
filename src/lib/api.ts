@@ -113,9 +113,12 @@ export const api = {
   getMeta: () => apiFetch<AppMeta>("/api/meta"),
 
   getSearchStatus: () =>
-    apiFetch<{ configured: boolean; provider: "brave"; setupInstructions?: string }>(
-      "/api/search/status"
-    ),
+    apiFetch<{
+      configured: boolean;
+      provider: "brave";
+      capabilities?: { search: boolean; answers: boolean; suggest: boolean; spellcheck: boolean };
+      setupInstructions?: string;
+    }>("/api/search/status"),
 
   braveSearch: (payload: {
     query: string;
@@ -127,6 +130,31 @@ export const api = {
     apiFetch<SearchResultsPayload>("/api/search", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+
+  braveSuggest: (query: string, country = "IN", count = 6) =>
+    apiFetch<{
+      provider: "brave";
+      configured: boolean;
+      query: string;
+      suggestions: string[];
+      cached?: boolean;
+    }>("/api/search/suggest", {
+      method: "POST",
+      body: JSON.stringify({ query, country, count }),
+    }),
+
+  braveSpellcheck: (query: string, country = "IN") =>
+    apiFetch<{
+      provider: "brave";
+      configured: boolean;
+      original: string;
+      corrected: string | null;
+      changed: boolean;
+      cached?: boolean;
+    }>("/api/search/spellcheck", {
+      method: "POST",
+      body: JSON.stringify({ query, country }),
     }),
 
   initSession: async () => {
@@ -516,6 +544,11 @@ export async function streamChat(
     useRag?: boolean;
     editFromMessageId?: string;
     regenerate?: boolean;
+    imageAttachment?: {
+      mimeType: string;
+      data: string;
+      name?: string;
+    };
   },
   handlers: StreamHandlers,
   signal?: AbortSignal

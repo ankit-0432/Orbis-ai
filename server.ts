@@ -18,6 +18,8 @@ import {
 import {
   AVAILABLE_MODELS,
   PERSONALITY_PRESETS,
+  identifyImageForSearch,
+  smartCorrectSearchQuery,
   streamAssistantReply,
 } from "./server/ai_engine.ts";
 import {
@@ -68,8 +70,11 @@ import {
 import {
   classifySearchIntent,
   formatBraveContextForModel,
+  getBraveCapabilities,
   isBraveSearchConfigured,
   runBraveSearch,
+  runBraveSpellcheck,
+  runBraveSuggest,
   type SearchVertical,
 } from "./server/brave_search.ts";
 
@@ -86,6 +91,11 @@ const agentRateLimit = createUserRateLimiter({
 const searchRateLimit = createUserRateLimiter({
   name: "search",
   maxRequests: 30,
+  windowMs: 60_000,
+});
+const suggestRateLimit = createUserRateLimiter({
+  name: "suggest",
+  maxRequests: 60,
   windowMs: 60_000,
 });
 
@@ -136,6 +146,7 @@ app.get("/api/meta", (_req, res) => {
     voices: ["Kore", "Puck", "Charon", "Fenrir", "Zephyr"],
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     braveSearchConfigured: isBraveSearchConfigured(),
+    braveCapabilities: getBraveCapabilities(),
   });
 });
 
@@ -462,10 +473,29 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     typeof req.body?.editFromMessageId === "string" ? req.body.editFromMessageId : null;
   const regenerate = Boolean(req.body?.regenerate);
 
-  if (!rawMessage && !regenerate) {
-    res.status(400).json({ error: "Message text is required." });
+  const rawImg = req.body?.imageAttachment;
+  let attachedImage: { mimeType: string; data: string; name?: string } | undefined;
+  if (
+    rawImg &&
+    typeof rawImg === "object" &&
+    typeof rawImg.mimeType === "string" &&
+    /^image\/(jpeg|png|webp|gif)$/i.test(rawImg.mimeType) &&
+    typeof rawImg.data === "string" &&
+    rawImg.data.length > 0 &&
+    rawImg.data.length <= 5_600_000
+  ) {
+    attachedImage = {
+      mimeType: rawImg.mimeType.toLowerCase(),
+      data: rawImg.data,
+      name: typeof rawImg.name === "string" ? rawImg.name.slice(0, 120) : undefined,
+    };
+  }
+
+  if (!rawMessage && !regenerate && !attachedImage) {
+    res.status(400).json({ error: "Message text or image is required." });
     return;
   }
+  const safeUserMessage = rawMessage || (attachedImage ? "Identify this image and show me closely related real photos." : "");
   if (!process.env.GEMINI_API_KEY) {
     res.status(500).json({
       error: "Gemini API key is not configured on the server. Please check Settings > Secrets.",
@@ -569,7 +599,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     [convId]
   );
 
-  let effectiveUserMessage = rawMessage;
+  let effectiveUserMessage = safeUserMessage;
   let userMessageId = `msg_${crypto.randomUUID()}`;
 
   if (regenerate) {
@@ -582,9 +612,12 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     userMessageId = lastUser.id;
     existingMessages = existingMessages.slice(0, existingMessages.findIndex((m) => m.id === lastUser.id));
   } else {
+    const storedUserText = attachedImage
+      ? `${effectiveUserMessage}\n\n[Attached image: ${attachedImage.name || "photo"}]`
+      : effectiveUserMessage;
     await execute(
       "INSERT INTO messages (id, conversation_id, role, content, model, created_at) VALUES (?, ?, 'user', ?, ?, ?)",
-      [userMessageId, convId, effectiveUserMessage, model, now]
+      [userMessageId, convId, storedUserText, model, now]
     );
     if (existingMessages.length === 0) {
       isNewConversation = true;
@@ -699,13 +732,24 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
     }
 
     // Automatic Brave Search orchestration for real-world web/image/news/product/local queries
+    // Also handles uploaded chat images by identifying the subject and fetching closely related real photos!
     let externalSearchContext: string | undefined;
     let externalSources: Array<{ url: string; title?: string }> = [];
-    const searchVertical = classifySearchIntent(effectiveUserMessage, useWebSearch);
+    let searchVertical = classifySearchIntent(effectiveUserMessage, useWebSearch);
+    let imageDerivedQuery = "";
+
+    if (attachedImage) {
+      sendEvent("status", { status: "Analyzing your image to find related photos..." });
+      imageDerivedQuery = await identifyImageForSearch(attachedImage, effectiveUserMessage);
+      if (imageDerivedQuery) {
+        searchVertical = "images";
+      }
+    }
+
     if (searchVertical) {
       const verticalLabel =
         searchVertical === "images"
-          ? "Searching real images via Brave..."
+          ? "Searching real related images via Brave..."
           : searchVertical === "news"
           ? "Searching latest news via Brave..."
           : searchVertical === "products"
@@ -715,14 +759,43 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
           : "Searching the live web via Brave...";
       sendEvent("status", { status: verticalLabel });
 
+      let effectiveSearchQuery = imageDerivedQuery || effectiveUserMessage;
+      let spellcheckCorrection: { original: string; corrected: string } | undefined;
+
+      // Smart typo correction: Brave Spellcheck first, then fast Gemini Flash-Lite fallback if needed
+      if (
+        !imageDerivedQuery &&
+        effectiveUserMessage.trim().split(/\s+/).length <= 12 &&
+        effectiveUserMessage.trim().length >= 3
+      ) {
+        const sp = await runBraveSpellcheck({
+          userId,
+          query: effectiveUserMessage,
+          country: "IN",
+        });
+        if (sp.changed && sp.corrected) {
+          spellcheckCorrection = { original: sp.original, corrected: sp.corrected };
+          effectiveSearchQuery = sp.corrected;
+        } else {
+          const smart = await smartCorrectSearchQuery(effectiveUserMessage, searchVertical);
+          if (smart.changed && smart.corrected) {
+            spellcheckCorrection = { original: effectiveUserMessage, corrected: smart.corrected };
+            effectiveSearchQuery = smart.corrected;
+          }
+        }
+      }
+
       const braveRes = await runBraveSearch({
         userId,
-        query: effectiveUserMessage,
+        query: effectiveSearchQuery,
         vertical: searchVertical,
         count: searchVertical === "images" ? 20 : 6,
         country: "IN",
         searchLang: "en",
       });
+      if (spellcheckCorrection) {
+        braveRes.spellcheck = spellcheckCorrection;
+      }
 
       const searchArtifact: ChatArtifact = {
         type: "search_results",
@@ -751,6 +824,7 @@ app.post("/api/chat/stream", requireAuth, async (req, res) => {
         ragTopK: settings?.rag_top_k ?? 4,
         externalSearchContext,
         externalSources,
+        attachedImage,
       },
       {
         onDelta: (text) => sendEvent("delta", { text }),
@@ -1353,12 +1427,13 @@ app.get("/api/usage/summary", requireAuth, async (req, res, next) => {
 });
 
 // ---------------------------------------------------------------------------
-// Brave Search API Routes (Web, Images, News, Products, Local)
+// Brave Search API Routes (Web, Images, News, Products, Local, Answers, Suggest, Spellcheck)
 // ---------------------------------------------------------------------------
 app.get("/api/search/status", requireAuth, (_req, res) => {
   res.json({
     provider: "Brave Search API",
     configured: isBraveSearchConfigured(),
+    capabilities: getBraveCapabilities(),
   });
 });
 
@@ -1388,6 +1463,42 @@ app.post("/api/search", requireAuth, searchRateLimit, async (req, res) => {
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : "Brave Search request failed.",
+    });
+  }
+});
+
+app.post("/api/search/suggest", requireAuth, suggestRateLimit, async (req, res) => {
+  try {
+    const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+    const country = typeof req.body?.country === "string" ? req.body.country.slice(0, 4).toUpperCase() : "IN";
+    const count = Number(req.body?.count) || 6;
+    const results = await runBraveSuggest({
+      userId: (req as AuthedRequest).user!.id,
+      query,
+      country,
+      count,
+    });
+    res.json(results);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Brave Suggest request failed.",
+    });
+  }
+});
+
+app.post("/api/search/spellcheck", requireAuth, searchRateLimit, async (req, res) => {
+  try {
+    const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+    const country = typeof req.body?.country === "string" ? req.body.country.slice(0, 4).toUpperCase() : "IN";
+    const results = await runBraveSpellcheck({
+      userId: (req as AuthedRequest).user!.id,
+      query,
+      country,
+    });
+    res.json(results);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Brave Spellcheck request failed.",
     });
   }
 });

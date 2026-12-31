@@ -3,6 +3,7 @@ import {
   ArrowUp,
   AudioLines,
   BookOpen,
+  Calendar,
   Check,
   ChevronDown,
   ChevronUp,
@@ -13,9 +14,12 @@ import {
   FileText,
   Globe,
   GraduationCap,
+  Image as ImageIcon,
   Mic,
   Paperclip,
   RefreshCw,
+  Search,
+  Sparkles,
   Square,
   Volume2,
   VolumeX,
@@ -27,10 +31,17 @@ import { MarkdownRenderer } from "./MarkdownRenderer";
 import { ChatArtifacts } from "./ChatArtifacts";
 import { api } from "../lib/api";
 
+interface ChatImageAttachment {
+  mimeType: string;
+  data: string;
+  name?: string;
+}
+
 interface ChatViewProps {
   messages: ChatMessage[];
   isStreaming: boolean;
-  onSendMessage: (text: string) => void;
+  newYearTheme?: boolean;
+  onSendMessage: (text: string, imageAttachment?: ChatImageAttachment) => void;
   onStopStreaming: () => void;
   onEditMessage: (messageId: string, newText: string) => void;
   onRegenerate: () => void;
@@ -204,6 +215,7 @@ function MessageMetaPanels({ message }: { message: ChatMessage }) {
 export function ChatView({
   messages,
   isStreaming,
+  newYearTheme = true,
   onSendMessage,
   onStopStreaming,
   onEditMessage,
@@ -241,11 +253,128 @@ export function ChatView({
     endRef.current?.scrollIntoView({ behavior: isStreaming ? "auto" : "smooth" });
   }, [messages, isStreaming]);
 
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [spellHint, setSpellHint] = useState<string | null>(null);
+  const [hideSuggestFor, setHideSuggestFor] = useState<string | null>(null);
+  const [attachedImg, setAttachedImg] = useState<{
+    mimeType: string;
+    data: string;
+    name: string;
+    previewUrl: string;
+  } | null>(null);
+
+  // Live date/day/clock for the front welcome screen
+  const [nowTick, setNowTick] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const dateKey = `${nowTick.getFullYear()}-${String(nowTick.getMonth() + 1).padStart(2, "0")}-${String(nowTick.getDate()).padStart(2, "0")}`;
+  const agendaStorageKey = `orbis_today_agenda_${dateKey}`;
+  const [todayAgenda, setTodayAgenda] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(agendaStorageKey) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [agendaSaved, setAgendaSaved] = useState(false);
+
+  const dayDateLabel = new Intl.DateTimeFormat("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(nowTick);
+  const timeLabel = new Intl.DateTimeFormat("en-IN", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(nowTick);
+
+  const isNewYearEve = nowTick.getMonth() === 11 && nowTick.getDate() === 31 && nowTick.getFullYear() === 2026;
+  const isNewYearWeek = nowTick.getFullYear() === 2027 && nowTick.getMonth() === 0 && nowTick.getDate() <= 7;
+  const occasionSubtitle = isNewYearEve
+    ? "Tomorrow is New Year 2027"
+    : isNewYearWeek
+    ? "Welcome to a fresh start in 2027"
+    : "Celebrating New Year 2027";
+
+  const handleSaveAgenda = (val: string) => {
+    setTodayAgenda(val);
+    try {
+      if (val.trim()) window.localStorage.setItem(agendaStorageKey, val.trim());
+      else window.localStorage.removeItem(agendaStorageKey);
+      setAgendaSaved(true);
+      window.setTimeout(() => setAgendaSaved(false), 1600);
+    } catch {
+      // ignore storage restrictions
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (attachedImg?.previewUrl) {
+        URL.revokeObjectURL(attachedImg.previewUrl);
+      }
+    };
+  }, [attachedImg]);
+
   useEffect(() => {
     if (!textareaRef.current) return;
     textareaRef.current.style.height = "auto";
     textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 180)}px`;
   }, [draft]);
+
+  // Live Brave Suggest autocomplete while typing short queries in composer
+  useEffect(() => {
+    const q = draft.trim();
+    if (isStreaming || q.length < 3 || q.length > 72 || q.includes("\n") || hideSuggestFor === q) {
+      setSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.braveSuggest(q, "IN", 5);
+        if (cancelled) return;
+        const filtered = (res.suggestions ?? []).filter(
+          (s) => s.toLowerCase() !== q.toLowerCase()
+        );
+        setSuggestions(filtered.slice(0, 5));
+      } catch {
+        if (!cancelled) setSuggestions([]);
+      }
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draft, isStreaming, hideSuggestFor]);
+
+  // Live Brave Spellcheck suggestion for typos in concise drafts
+  useEffect(() => {
+    const q = draft.trim();
+    if (isStreaming || q.length < 4 || q.length > 64 || q.split(/\s+/).length > 8 || q.includes("\n")) {
+      setSpellHint(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.braveSpellcheck(q, "IN");
+        if (cancelled) return;
+        setSpellHint(res.changed && res.corrected ? res.corrected : null);
+      } catch {
+        if (!cancelled) setSpellHint(null);
+      }
+    }, 520);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [draft, isStreaming]);
 
   const stopAudio = () => {
     if (audioRef.current) {
@@ -265,9 +394,19 @@ export function ChatView({
 
   const handleSubmit = () => {
     const trimmed = draft.trim();
-    if (!trimmed || isStreaming) return;
+    if ((!trimmed && !attachedImg) || isStreaming) return;
+    const payloadImg = attachedImg
+      ? { mimeType: attachedImg.mimeType, data: attachedImg.data, name: attachedImg.name }
+      : undefined;
+    if (attachedImg?.previewUrl) {
+      URL.revokeObjectURL(attachedImg.previewUrl);
+    }
+    setAttachedImg(null);
     setDraft("");
-    onSendMessage(trimmed);
+    setSuggestions([]);
+    setSpellHint(null);
+    setHideSuggestFor(null);
+    onSendMessage(trimmed, payloadImg);
   };
 
   const handleCopy = async (id: string, text: string) => {
@@ -307,6 +446,33 @@ export function ChatView({
     const file = ev.target.files?.[0];
     ev.target.value = "";
     if (!file) return;
+
+    // Image attachments: preview directly in composer & fetch closely related real photos when sent
+    if (/^image\/(jpeg|jpg|png|webp|gif)$/i.test(file.type)) {
+      if (file.size > 4 * 1024 * 1024) {
+        setUploadNotice("Please choose an image smaller than 4 MB.");
+        setTimeout(() => setUploadNotice(null), 4000);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const base64 = result.includes(",") ? result.split(",")[1] : "";
+        if (!base64) return;
+        const mime = file.type.toLowerCase() === "image/jpg" ? "image/jpeg" : file.type.toLowerCase();
+        const previewUrl = URL.createObjectURL(file);
+        setAttachedImg({
+          mimeType: mime,
+          data: base64,
+          name: file.name,
+          previewUrl,
+        });
+        textareaRef.current?.focus();
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
     setUploadingFile(true);
     setUploadNotice(null);
     try {
@@ -375,8 +541,28 @@ export function ChatView({
       {/* Scrollable conversation viewport */}
       <div className="flex-1 overflow-y-auto min-h-0">
         {messages.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center px-6 py-10 max-w-3xl mx-auto">
-            <div className="w-16 h-16 rounded-2xl overflow-hidden border border-slate-200 dark:border-[#1d2842] shadow-lg mb-6 bg-[#060a14]">
+          <div className="min-h-full flex flex-col items-center justify-center px-6 py-8 max-w-3xl mx-auto">
+            {/* Live Date, Day & Time */}
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-600 dark:text-slate-300 mb-3">
+              <Calendar className={`w-3.5 h-3.5 ${newYearTheme ? "text-amber-500 dark:text-[#f1d483]" : "text-blue-500"}`} />
+              <span>{dayDateLabel}</span>
+              <span className="text-slate-300 dark:text-slate-600">·</span>
+              <span className="tabular-nums text-slate-500 dark:text-slate-400">{timeLabel}</span>
+            </div>
+
+            {newYearTheme && (
+              <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-700/80 dark:text-[#f1d483]/85 mb-2 text-center">
+                {occasionSubtitle}
+              </div>
+            )}
+
+            <div
+              className={`w-14 h-14 rounded-2xl overflow-hidden shadow-lg mb-4 bg-[#060a14] border ${
+                newYearTheme
+                  ? "border-amber-400/50 shadow-amber-500/10"
+                  : "border-slate-200 dark:border-[#1d2842]"
+              }`}
+            >
               <img
                 src="/src/assets/images/astra_emblem_1798398407803.jpg"
                 alt="Orbis AI emblem"
@@ -384,12 +570,71 @@ export function ChatView({
                 className="w-full h-full object-cover"
               />
             </div>
-            <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white text-center text-balance mb-3">
-              What should we build or solve today?
-            </h1>
-            <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400 text-center max-w-xl mb-10 leading-relaxed">
-              Ask questions, write production code, analyze uploaded documents, search the live web, or switch to hands-free voice mode.
+
+            {newYearTheme ? (
+              <h1 className="text-3xl sm:text-5xl font-bold tracking-tight text-center text-balance mb-2 ny-shimmer-text">
+                Happy New Year 2027
+              </h1>
+            ) : (
+              <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-white text-center text-balance mb-2">
+                What should we build or solve today?
+              </h1>
+            )}
+
+            <p className="text-sm sm:text-[0.95rem] text-slate-500 dark:text-slate-400 text-center max-w-xl mb-6 leading-relaxed">
+              {newYearTheme
+                ? "Wishing you clarity, focus, and bold progress ahead. What is your agenda today?"
+                : "Ask questions, write production code, analyze uploaded documents, search the live web, or switch to hands-free voice mode."}
             </p>
+
+            {/* Today's Agenda Quick Card (persists per date in localStorage) */}
+            <div
+              className={`w-full rounded-2xl border p-3.5 sm:p-4 mb-6 transition-colors ${
+                newYearTheme
+                  ? "border-amber-400/30 dark:border-[#d4a638]/30 bg-white/90 dark:bg-[#0b1120]/90"
+                  : "border-slate-200 dark:border-[#1d2842] bg-white dark:bg-[#0b1120]"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+                  <Sparkles className={`w-3.5 h-3.5 ${newYearTheme ? "text-amber-500 dark:text-[#f1d483]" : "text-blue-500"}`} />
+                  <span>What is your agenda today?</span>
+                </span>
+                {agendaSaved && (
+                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                    Saved
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={todayAgenda}
+                  onChange={(e) => setTodayAgenda(e.target.value)}
+                  onBlur={() => handleSaveAgenda(todayAgenda)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && todayAgenda.trim()) {
+                      handleSaveAgenda(todayAgenda);
+                      onSendMessage(`Here is my agenda for today (${dayDateLabel}): ${todayAgenda.trim()}. Help me plan it into clear, focused steps and get started.`);
+                    }
+                  }}
+                  placeholder="Write your main goal, study plan, or tasks for today..."
+                  className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-[#1d2842] bg-slate-50 dark:bg-[#070d1a] text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-amber-500/60"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const text = todayAgenda.trim();
+                    if (!text) return;
+                    handleSaveAgenda(text);
+                    onSendMessage(`Here is my agenda for today (${dayDateLabel}): ${text}. Help me plan it into clear, focused steps and get started.`);
+                  }}
+                  disabled={!todayAgenda.trim()}
+                  className="h-9 px-4 rounded-lg text-xs font-semibold text-white bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500 disabled:opacity-40 transition-all whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  Plan Today
+                </button>
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full">
               {STARTER_PROMPTS.map((item) => {
@@ -402,10 +647,14 @@ export function ChatView({
                       if (item.enableSearch && !useWebSearch) onToggleWebSearch();
                       onSendMessage(item.prompt);
                     }}
-                    className="group text-left p-4 rounded-xl border border-slate-200 dark:border-[#1d2842] bg-white dark:bg-[#0b1120] hover:border-blue-400/60 dark:hover:border-blue-500/50 hover:bg-slate-50 dark:hover:bg-[#111a2e] transition-all cursor-pointer"
+                    className={`group text-left p-4 rounded-xl border transition-all cursor-pointer bg-white/90 dark:bg-[#0b1120]/90 ${
+                      newYearTheme
+                        ? "border-slate-200 dark:border-[#1d2842] hover:border-amber-400/60 dark:hover:border-[#d4a638]/55 hover:bg-amber-50/30 dark:hover:bg-[#111a2e]"
+                        : "border-slate-200 dark:border-[#1d2842] hover:border-blue-400/60 dark:hover:border-blue-500/50 hover:bg-slate-50 dark:hover:bg-[#111a2e]"
+                    }`}
                   >
                     <div className="flex items-center gap-2.5 mb-1.5">
-                      <Icon className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                      <Icon className={`w-4 h-4 shrink-0 ${newYearTheme ? "text-amber-600 dark:text-[#f1d483]" : "text-blue-600 dark:text-blue-400"}`} />
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {item.title}
                       </span>
@@ -615,18 +864,118 @@ export function ChatView({
       {/* Bottom composer dock */}
       <div className="shrink-0 px-4 sm:px-6 pb-4 pt-2 bg-gradient-to-t from-[#f7f9fc] via-[#f7f9fc] to-transparent dark:from-[#060a14] dark:via-[#060a14]">
         <div className="max-w-3xl mx-auto">
-          <div className="rounded-2xl border border-slate-200 dark:border-[#1d2842] bg-white dark:bg-[#0b1120] focus-within:border-blue-500/60 dark:focus-within:border-blue-500/60 transition-colors shadow-sm">
+          {(spellHint || suggestions.length > 0) && !isStreaming && (
+            <div className="mb-1.5 rounded-xl border border-slate-200 dark:border-[#1d2842] bg-white dark:bg-[#0b1120] overflow-hidden shadow-sm">
+              {spellHint && (
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200/80 dark:border-[#1d2842] text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraft(spellHint);
+                      setSpellHint(null);
+                      setHideSuggestFor(spellHint);
+                      textareaRef.current?.focus();
+                    }}
+                    className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer truncate"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                    <span>Did you mean:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white underline decoration-blue-500/60 underline-offset-2">
+                      {spellHint}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpellHint(null)}
+                    aria-label="Dismiss spelling suggestion"
+                    className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+              {suggestions.length > 0 && (
+                <div className="divide-y divide-slate-100 dark:divide-[#162038]">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => {
+                        setDraft(s);
+                        setSuggestions([]);
+                        setHideSuggestFor(s);
+                        textareaRef.current?.focus();
+                      }}
+                      className="w-full px-3 py-1.5 flex items-center gap-2 text-left text-xs text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#10182b] transition-colors cursor-pointer"
+                    >
+                      <Search className="w-3 h-3 text-slate-400 shrink-0" />
+                      <span className="truncate">{s}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div
+            className={`rounded-2xl border bg-white/95 dark:bg-[#0b1120]/95 transition-colors shadow-sm ${
+              newYearTheme
+                ? "border-amber-400/30 dark:border-[#d4a638]/30 focus-within:border-amber-500/65 dark:focus-within:border-[#f1d483]/60"
+                : "border-slate-200 dark:border-[#1d2842] focus-within:border-blue-500/60 dark:focus-within:border-blue-500/60"
+            }`}
+          >
+            {attachedImg && (
+              <div className="px-3.5 pt-3 flex items-center gap-2.5">
+                <div className="relative w-12 h-12 rounded-lg overflow-hidden border border-slate-200 dark:border-[#1d2842] shrink-0">
+                  <img
+                    src={attachedImg.previewUrl}
+                    alt={attachedImg.name}
+                    className="w-full h-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      URL.revokeObjectURL(attachedImg.previewUrl);
+                      setAttachedImg(null);
+                    }}
+                    aria-label="Remove attached image"
+                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-slate-950/75 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+                <div className="min-w-0 text-[11px] text-slate-600 dark:text-slate-300">
+                  <div className="font-medium truncate flex items-center gap-1">
+                    <ImageIcon className="w-3 h-3 text-amber-500 shrink-0" />
+                    <span className="truncate">{attachedImg.name}</span>
+                  </div>
+                  <div className="text-slate-400">Orbis will analyze it and find closely related real photos.</div>
+                </div>
+              </div>
+            )}
+
             <textarea
               ref={textareaRef}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (hideSuggestFor && e.target.value.trim() !== hideSuggestFor) {
+                  setHideSuggestFor(null);
+                }
+              }}
               onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setSuggestions([]);
+                  setSpellHint(null);
+                  setHideSuggestFor(draft.trim());
+                  return;
+                }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   handleSubmit();
                 }
               }}
-              placeholder="Message Orbis..."
+              placeholder={attachedImg ? "Ask about this image or press Enter for related photos..." : "Message Orbis..."}
               rows={1}
               className="w-full px-4 pt-3.5 pb-2 bg-transparent text-[0.95rem] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none resize-none max-h-[180px]"
             />
@@ -636,7 +985,7 @@ export function ChatView({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".pdf,.docx,.txt,.md,.csv,.json,.py,.ts,.js,.html,.css"
+                  accept="image/jpeg,image/png,image/webp,image/gif,.pdf,.docx,.txt,.md,.csv,.json,.py,.ts,.js,.html,.css"
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -644,7 +993,7 @@ export function ChatView({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploadingFile}
-                  title="Attach PDF, DOCX, or TXT to knowledge base"
+                  title="Attach image (find related photos) or document (PDF, DOCX, TXT)"
                   className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <Paperclip className="w-3.5 h-3.5" />
@@ -654,7 +1003,7 @@ export function ChatView({
                 <button
                   type="button"
                   onClick={onToggleWebSearch}
-                  title="Toggle live Google Search grounding"
+                  title="Toggle live web search"
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     useWebSearch
                       ? "bg-blue-600/15 text-blue-700 dark:text-blue-300"
@@ -718,9 +1067,13 @@ export function ChatView({
                   <button
                     type="button"
                     onClick={handleSubmit}
-                    disabled={!draft.trim()}
+                    disabled={!draft.trim() && !attachedImg}
                     title="Send message"
-                    className="h-8 w-8 rounded-lg inline-flex items-center justify-center bg-gradient-to-r from-blue-600 to-violet-600 text-white hover:from-blue-500 hover:to-violet-500 disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer"
+                    className={`h-8 w-8 rounded-lg inline-flex items-center justify-center text-white disabled:opacity-35 disabled:cursor-not-allowed transition-all cursor-pointer ${
+                      newYearTheme
+                        ? "bg-gradient-to-r from-amber-600 to-yellow-600 hover:from-amber-500 hover:to-yellow-500"
+                        : "bg-gradient-to-r from-blue-600 to-violet-600 hover:from-blue-500 hover:to-violet-500"
+                    }`}
                   >
                     <ArrowUp className="w-4 h-4" />
                   </button>

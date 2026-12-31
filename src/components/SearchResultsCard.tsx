@@ -209,6 +209,47 @@ export function SearchResultsCard({ results }: SearchResultsCardProps) {
         )}
       </div>
 
+      {results.spellcheck && (
+        <div className="px-3.5 py-2 border-b border-slate-200 dark:border-[#1d2842] bg-slate-50/70 dark:bg-[#080f1f] text-[11px] text-slate-600 dark:text-slate-300">
+          Showing results for{" "}
+          <span className="font-semibold text-slate-900 dark:text-white">
+            {results.spellcheck.corrected}
+          </span>{" "}
+          <span className="text-slate-500 dark:text-slate-400">
+            (corrected from &ldquo;{results.spellcheck.original}&rdquo;)
+          </span>
+        </div>
+      )}
+
+      {!results.error && results.vertical === "web" && results.answerContext && results.answerContext.length > 0 && (
+        <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-[#1d2842] bg-blue-50/40 dark:bg-blue-950/15 space-y-1.5">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+            Brave Answers Grounding · {results.answerContext.length} verified source{results.answerContext.length === 1 ? "" : "s"}
+          </div>
+          <div className="space-y-1.5">
+            {results.answerContext.slice(0, 2).map((ctx, idx) => {
+              const href = safeHref(ctx.url);
+              if (!href) return null;
+              return (
+                <div key={`ans-${href}-${idx}`} className="text-[11px] leading-relaxed text-slate-700 dark:text-slate-300">
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-blue-600 dark:text-blue-400 hover:underline mr-1.5"
+                  >
+                    {ctx.title}
+                  </a>
+                  <span className="line-clamp-2 text-slate-600 dark:text-slate-400">
+                    {ctx.snippet}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {results.error && (
         <div className="px-3.5 py-3 text-xs text-rose-600 dark:text-rose-400 bg-rose-50/60 dark:bg-rose-950/20">
           {results.error}

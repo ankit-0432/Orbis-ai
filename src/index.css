@@ -205,4 +205,63 @@
     animation: none;
     opacity: 0.7;
   }
+  .ny-mote,
+  .ny-shimmer-text {
+    animation: none;
+  }
 }
+
+/* Subtle New Year 2027 champagne-gold edition styles */
+@keyframes ny-float {
+  0%, 100% {
+    transform: translateY(0) scale(0.92);
+    opacity: 0.22;
+  }
+  50% {
+    transform: translateY(-16px) scale(1.18);
+    opacity: 0.62;
+  }
+}
+
+@keyframes ny-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.ny-mote {
+  animation-name: ny-float;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+}
+
+.ny-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    #b4831f 0%,
+    #f1d483 30%,
+    #fff3cf 50%,
+    #d4a638 72%,
+    #b4831f 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ny-shimmer 7s linear infinite;
+}
+
+html:not(.dark) .ny-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    #8f6210 0%,
+    #c6911e 35%,
+    #e0b142 50%,
+    #a87515 72%,
+    #8f6210 100%
+  );
+}
+

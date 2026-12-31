@@ -13,6 +13,7 @@ import {
   Moon,
   Search,
   Settings,
+  Sparkles,
   Sun,
   Trash2,
   User,
@@ -46,6 +47,7 @@ import { VoiceModeModal } from "./components/VoiceModeModal";
 import { AuthModal } from "./components/AuthModal";
 import { ImageStudioView } from "./components/ImageStudioView";
 import { AgentView } from "./components/AgentView";
+import { NewYearBackdrop } from "./components/NewYearBackdrop";
 
 function groupConversationsByDate(list: ConversationSummary[]) {
   const now = new Date();
@@ -73,6 +75,26 @@ export default function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [newYearTheme, setNewYearTheme] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("orbis_ny_2027_theme");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleNewYearTheme = () => {
+    setNewYearTheme((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("orbis_ny_2027_theme", String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
 
   const [view, setView] = useState<AppView>("chat");
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -272,11 +294,16 @@ export default function App() {
     text?: string;
     editFromMessageId?: string;
     regenerate?: boolean;
+    imageAttachment?: { mimeType: string; data: string; name?: string };
   }) => {
     setErrorBanner(null);
     const controller = new AbortController();
     abortRef.current = controller;
     setIsStreaming(true);
+
+    const userDisplayText = options.imageAttachment
+      ? `${options.text?.trim() || "Identify this image and show me closely related real photos."}\n\n[Attached image: ${options.imageAttachment.name || "photo"}]`
+      : options.text ?? "";
 
     const tempAssistantId = `tmp_ast_${Date.now()}`;
     const baseMessages = (() => {
@@ -296,7 +323,7 @@ export default function App() {
             id: `tmp_usr_${Date.now()}`,
             conversation_id: activeConvId ?? "pending",
             role: "user" as const,
-            content: options.text ?? "",
+            content: userDisplayText,
             sources: [],
             tool_calls: [],
             rag_chunks: [],
@@ -310,7 +337,7 @@ export default function App() {
           id: `tmp_usr_${Date.now()}`,
           conversation_id: activeConvId ?? "pending",
           role: "user" as const,
-          content: options.text ?? "",
+          content: userDisplayText,
           sources: [],
           tool_calls: [],
           rag_chunks: [],
@@ -330,7 +357,7 @@ export default function App() {
       rag_chunks: [],
       created_at: Date.now(),
       isStreaming: true,
-      statusText: "Writing...",
+      statusText: options.imageAttachment ? "Analyzing image..." : "Writing...",
     };
 
     setMessages([...baseMessages, placeholderAssistant]);
@@ -348,6 +375,7 @@ export default function App() {
           useRag,
           editFromMessageId: options.editFromMessageId,
           regenerate: options.regenerate,
+          imageAttachment: options.imageAttachment,
         },
         {
           onMeta: ({ conversationId, userMessageId }) => {
@@ -600,8 +628,13 @@ export default function App() {
               referrerPolicy="no-referrer"
               className="w-7 h-7 rounded-lg object-cover border border-slate-200 dark:border-[#1d2842]"
             />
-            <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              Orbis
+            <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap inline-flex items-baseline gap-1.5">
+              <span>Orbis</span>
+              {newYearTheme && (
+                <span className="ny-shimmer-text text-[11px] font-bold tracking-wider">
+                  2027
+                </span>
+              )}
             </span>
           </button>
           <button
@@ -772,10 +805,11 @@ export default function App() {
   }
 
   return (
-    <div className="h-full flex overflow-hidden bg-[#f7f9fc] dark:bg-[#060a14] text-slate-900 dark:text-slate-100">
+    <div className="relative h-full flex overflow-hidden bg-[#f7f9fc] dark:bg-[#060a14] text-slate-900 dark:text-slate-100">
+      <NewYearBackdrop enabled={newYearTheme} />
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden md:block shrink-0 h-full transition-all duration-200 ${
+        className={`relative z-10 hidden md:block shrink-0 h-full transition-all duration-200 ${
           sidebarOpen ? "w-[268px]" : "w-0 overflow-hidden"
         }`}
       >
@@ -796,9 +830,15 @@ export default function App() {
       )}
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 h-full">
         {/* Top Bar */}
-        <header className="h-14 shrink-0 px-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-[#1d2842] bg-white/80 dark:bg-[#060a14]/90 backdrop-blur-md">
+        <header
+          className={`h-14 shrink-0 px-4 flex items-center justify-between gap-4 border-b bg-white/80 dark:bg-[#060a14]/85 backdrop-blur-md transition-colors ${
+            newYearTheme
+              ? "border-amber-500/25 dark:border-[#d4a638]/25"
+              : "border-slate-200 dark:border-[#1d2842]"
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -909,6 +949,24 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {newYearTheme && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 mr-1 text-[11px] font-semibold ny-shimmer-text whitespace-nowrap select-none">
+                <Sparkles className="w-3 h-3 text-amber-500 dark:text-[#f1d483] shrink-0" />
+                <span>Happy New Year 2027</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleToggleNewYearTheme}
+              title={newYearTheme ? "Hide New Year 2027 theme" : "Show New Year 2027 theme"}
+              className={`p-2 rounded-lg transition-colors cursor-pointer ${
+                newYearTheme
+                  ? "text-amber-600 dark:text-[#f1d483] hover:bg-amber-500/10"
+                  : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10"
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => void handleToggleTheme(theme === "dark" ? "light" : "dark")}
@@ -926,7 +984,10 @@ export default function App() {
             <ChatView
               messages={messages}
               isStreaming={isStreaming}
-              onSendMessage={(text) => void runStreamTurn({ text })}
+              newYearTheme={newYearTheme}
+              onSendMessage={(text, imageAttachment) =>
+                void runStreamTurn({ text, imageAttachment })
+              }
               onStopStreaming={() => abortRef.current?.abort()}
               onEditMessage={(id, text) =>
                 void runStreamTurn({ text, editFromMessageId: id })

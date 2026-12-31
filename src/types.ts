@@ -263,6 +263,12 @@ export interface AppMeta {
   voices: string[];
   aiConfigured: boolean;
   braveSearchConfigured?: boolean;
+  braveCapabilities?: {
+    search: boolean;
+    answers: boolean;
+    suggest: boolean;
+    spellcheck: boolean;
+  };
 }
 
 export interface UserSettings {
@@ -344,6 +350,15 @@ export interface SearchResultsPayload {
   cached?: boolean;
   error?: string;
   setupInstructions?: string;
+  spellcheck?: {
+    original: string;
+    corrected: string;
+  };
+  answerContext?: Array<{
+    title: string;
+    url: string;
+    snippet: string;
+  }>;
   web: Array<{
     title: string;
     url: string;

@@ -59,6 +59,12 @@ export interface BraveLocalResult {
   description?: string;
 }
 
+export interface BraveAnswerContextItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
 export interface BraveSearchResponse {
   provider: "brave";
   configured: boolean;
@@ -69,6 +75,11 @@ export interface BraveSearchResponse {
   cached?: boolean;
   error?: string;
   setupInstructions?: string;
+  spellcheck?: {
+    original: string;
+    corrected: string;
+  };
+  answerContext?: BraveAnswerContextItem[];
   web: BraveWebResult[];
   images: BraveImageResult[];
   news: BraveNewsResult[];
@@ -76,23 +87,74 @@ export interface BraveSearchResponse {
   local: BraveLocalResult[];
 }
 
+export interface BraveSuggestResponse {
+  provider: "brave";
+  configured: boolean;
+  query: string;
+  suggestions: string[];
+  cached?: boolean;
+  error?: string;
+}
+
+export interface BraveSpellcheckResponse {
+  provider: "brave";
+  configured: boolean;
+  original: string;
+  corrected: string | null;
+  changed: boolean;
+  cached?: boolean;
+  error?: string;
+}
+
 const BRAVE_ENDPOINTS = {
   web: "https://api.search.brave.com/res/v1/web/search",
   images: "https://api.search.brave.com/res/v1/images/search",
   news: "https://api.search.brave.com/res/v1/news/search",
   localPois: "https://api.search.brave.com/res/v1/local/pois",
+  llmContext: "https://api.search.brave.com/res/v1/llm/context",
+  suggest: "https://api.search.brave.com/res/v1/suggest/search",
+  spellcheck: "https://api.search.brave.com/res/v1/spellcheck/search",
 } as const;
 
 const CACHE_TTL_MS = 5 * 60_000;
+const SUGGEST_CACHE_TTL_MS = 2 * 60_000;
 const CACHE_MAX = 80;
 const searchCache = new Map<string, { data: BraveSearchResponse; expiresAt: number }>();
+const suggestCache = new Map<string, { data: BraveSuggestResponse; expiresAt: number }>();
+const spellcheckCache = new Map<string, { data: BraveSpellcheckResponse; expiresAt: number }>();
 
 function getBraveApiKey(): string {
-  return (process.env.BRAVE_API_KEY ?? "").trim();
+  return (process.env.BRAVE_API_KEY || process.env.BRAVE_ANSWERS_API_KEY || "").trim();
+}
+
+function getBraveAnswersApiKey(): string {
+  return (process.env.BRAVE_ANSWERS_API_KEY || process.env.BRAVE_API_KEY || "").trim();
+}
+
+function getBraveSuggestApiKey(): string {
+  return (process.env.BRAVE_SUGGEST_API_KEY || process.env.BRAVE_API_KEY || process.env.BRAVE_ANSWERS_API_KEY || "").trim();
+}
+
+function getBraveSpellcheckApiKey(): string {
+  return (process.env.BRAVE_SPELLCHECK_API_KEY || process.env.BRAVE_API_KEY || process.env.BRAVE_ANSWERS_API_KEY || "").trim();
 }
 
 export function isBraveSearchConfigured(): boolean {
   return getBraveApiKey().length > 0;
+}
+
+export function getBraveCapabilities(): {
+  search: boolean;
+  answers: boolean;
+  suggest: boolean;
+  spellcheck: boolean;
+} {
+  return {
+    search: getBraveApiKey().length > 0,
+    answers: getBraveAnswersApiKey().length > 0,
+    suggest: getBraveSuggestApiKey().length > 0,
+    spellcheck: getBraveSpellcheckApiKey().length > 0,
+  };
 }
 
 export function safeExternalUrl(raw: unknown): string | undefined {
@@ -180,13 +242,13 @@ export function classifySearchIntent(
     /\b(3d\s*model|3d\s+house|3d\s+villa|3d\s+car|3d\s+version|glb|gltf|obj|stl|floor\s*plan)\b/.test(lower) &&
     /\b(create|build|make|generate|design|banao|bana do)\b/.test(lower);
 
-  // Real Image Search (English, Hindi & Hinglish — distinct from AI generation and 3D model building)
+  // Real Image Search (English, Hindi, Hinglish & common typos — distinct from AI generation and 3D model building)
   const hasImageWord =
-    /\b(real\s+)?(images?|photos?|pictures?|pics?|photographs?|thumbnails?|reference photos?|tasveer|tasvir|chitra)\b/.test(
+    /\b(real\s+)?(images?|imags?|imges?|imge|imgs?|photos?|phootos?|phtos?|fotos?|pictures?|picturs?|pictur|pics?|picz|piks?|pik|photographs?|thumbnails?|reference photos?|tasveer|tasvir|chitra)\b/.test(
       lower
     ) || /फोटो|तस्वीर|इमेज|चित्र/.test(text);
   const hasSearchOrShowVerb =
-    /\b(find|search|show|get|fetch|look up|send|give|share|bring|open|display|dikhao|dikha do|bhejo|bhej do|dhundo|dhundh|chahiye|de do|dedo|laao)\b/.test(
+    /\b(find|search|serch|sarch|show|shw|get|fetch|look up|send|give|share|bring|open|display|related|similar|dikhao|dikha do|bhejo|bhej do|dhundo|dhundh|chahiye|de do|dedo|laao)\b/.test(
       lower
     ) || /दिखाओ|भेजो|ढूंढो|चाहिए|दो/.test(text);
   const isShortImagePhrase =
@@ -276,9 +338,10 @@ export function cleanSearchQuery(userMessage: string, vertical: SearchVertical):
     )
     .replace(/\b(a|an|the|some|me|ek)\s+/gi, " ")
     .replace(
-      /\b(real|actual|original|high\s+resolution|hd|4k|latest)?\s*(images?|photos?|pictures?|pics?|photographs?|thumbnails?|reference\s+photos?|tasveer|tasvir|chitra)\s*(of|for|about|ki|ka|ke)?\b/gi,
+      /\b(real|actual|original|similar|related|high\s+resolution|hd|4k|latest)?\s*(images?|imags?|imges?|imge|imgs?|photos?|phootos?|phtos?|fotos?|pictures?|picturs?|pictur|pics?|picz|piks?|pik|photographs?|thumbnails?|reference\s+photos?|tasveer|tasvir|chitra)\s*(of|for|about|ki|ka|ke)?\b/gi,
       " "
     )
+    .replace(/\b(ki|ka|ke|of|for)\s*$/i, "")
     .replace(/\b(dikhao|dikha\s+do|bhejo|bhej\s+do|dhundo|dhundh\s+kar\s+do|chahiye|de\s+do|dedo|please|pls|in\s+chat|right\s+here)\b/gi, " ")
     .replace(/फोटो|तस्वीर|इमेज|चित्र|दिखाओ|भेजो|ढूंढो|चाहिए/g, " ")
     .replace(/[?.!,;:]+$/g, "")
@@ -607,7 +670,14 @@ export async function runBraveSearch(params: {
         safesearch: "moderate",
       });
       if (params.country) qs.set("country", params.country);
-      const data = await fetchBraveJson(BRAVE_ENDPOINTS.web, qs, apiKey);
+      const [webResult, answersResult] = await Promise.allSettled([
+        fetchBraveJson(BRAVE_ENDPOINTS.web, qs, apiKey),
+        runBraveAnswersContext({ query: cleanQuery, userId: params.userId }),
+      ]);
+      if (webResult.status === "rejected") {
+        throw webResult.reason;
+      }
+      const data = webResult.value;
       const webResults = ((data.web ?? {}) as Record<string, unknown>).results;
       if (Array.isArray(webResults)) {
         for (const r of webResults as Array<Record<string, unknown>>) {
@@ -626,6 +696,9 @@ export async function runBraveSearch(params: {
               : undefined,
           });
         }
+      }
+      if (answersResult.status === "fulfilled" && answersResult.value.length > 0) {
+        out.answerContext = answersResult.value;
       }
       out.count = out.web.length;
     }
@@ -669,6 +742,190 @@ export async function runBraveSearch(params: {
   }
 }
 
+/**
+ * Calls Brave LLM Context / Answers API (/res/v1/llm/context) for high-density grounded snippets.
+ */
+export async function runBraveAnswersContext(params: {
+  query: string;
+  userId?: string;
+}): Promise<BraveAnswerContextItem[]> {
+  const apiKey = getBraveAnswersApiKey();
+  const cleanQuery = params.query.trim().slice(0, 240);
+  if (!apiKey || !cleanQuery) return [];
+
+  const qs = new URLSearchParams({ q: cleanQuery });
+  const data = await fetchBraveJson(BRAVE_ENDPOINTS.llmContext, qs, apiKey);
+  const grounding = (data.grounding ?? {}) as Record<string, unknown>;
+  const generic = Array.isArray(grounding.generic)
+    ? (grounding.generic as Array<Record<string, unknown>>)
+    : [];
+
+  const items: BraveAnswerContextItem[] = [];
+  for (const g of generic.slice(0, 4)) {
+    const url = safeExternalUrl(g.url);
+    if (!url) continue;
+    const snippets = Array.isArray(g.snippets)
+      ? g.snippets.map((s) => String(s).trim()).filter(Boolean)
+      : [];
+    const snippet = snippets.join(" ").slice(0, 420);
+    if (!snippet) continue;
+    items.push({
+      title: String(g.title ?? getHostname(url)).slice(0, 140),
+      url,
+      snippet,
+    });
+  }
+  return items;
+}
+
+/**
+ * Calls Brave Suggest API (/res/v1/suggest/search) for real-time query autocomplete.
+ */
+export async function runBraveSuggest(params: {
+  query: string;
+  country?: string;
+  count?: number;
+  userId?: string;
+}): Promise<BraveSuggestResponse> {
+  const cleanQuery = params.query.trim().slice(0, 120);
+  const country = (params.country ?? "IN").slice(0, 4).toUpperCase();
+  const count = Math.max(1, Math.min(10, Math.floor(params.count ?? 8)));
+  const apiKey = getBraveSuggestApiKey();
+
+  if (!apiKey) {
+    return {
+      provider: "brave",
+      configured: false,
+      query: cleanQuery,
+      suggestions: [],
+      error: "BRAVE_SUGGEST_API_KEY is not configured.",
+    };
+  }
+  if (cleanQuery.length < 2) {
+    return { provider: "brave", configured: true, query: cleanQuery, suggestions: [] };
+  }
+
+  const cacheKey = `${country}|${count}|${cleanQuery.toLowerCase()}`;
+  const hit = suggestCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return { ...hit.data, cached: true };
+  }
+
+  try {
+    const qs = new URLSearchParams({
+      q: cleanQuery,
+      country,
+      count: String(count),
+    });
+    const data = await fetchBraveJson(BRAVE_ENDPOINTS.suggest, qs, apiKey);
+    const raw = Array.isArray(data.results) ? (data.results as Array<Record<string, unknown>>) : [];
+    const seen = new Set<string>();
+    const suggestions: string[] = [];
+    for (const item of raw) {
+      const s = typeof item.query === "string" ? item.query.trim() : "";
+      if (!s) continue;
+      const key = s.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      suggestions.push(s.slice(0, 140));
+    }
+    const out: BraveSuggestResponse = {
+      provider: "brave",
+      configured: true,
+      query: cleanQuery,
+      suggestions,
+    };
+    if (suggestCache.size >= CACHE_MAX) {
+      const oldest = suggestCache.keys().next().value;
+      if (oldest) suggestCache.delete(oldest);
+    }
+    suggestCache.set(cacheKey, { data: out, expiresAt: Date.now() + SUGGEST_CACHE_TTL_MS });
+    return out;
+  } catch (err) {
+    return {
+      provider: "brave",
+      configured: true,
+      query: cleanQuery,
+      suggestions: [],
+      error: err instanceof Error ? err.message : "Suggest request failed.",
+    };
+  }
+}
+
+/**
+ * Calls Brave Spellcheck API (/res/v1/spellcheck/search) for real spelling correction.
+ */
+export async function runBraveSpellcheck(params: {
+  query: string;
+  country?: string;
+  userId?: string;
+}): Promise<BraveSpellcheckResponse> {
+  const original = params.query.trim().slice(0, 140);
+  const country = (params.country ?? "IN").slice(0, 4).toUpperCase();
+  const apiKey = getBraveSpellcheckApiKey();
+
+  if (!apiKey) {
+    return {
+      provider: "brave",
+      configured: false,
+      original,
+      corrected: null,
+      changed: false,
+      error: "BRAVE_SPELLCHECK_API_KEY is not configured.",
+    };
+  }
+  if (original.length < 3) {
+    return {
+      provider: "brave",
+      configured: true,
+      original,
+      corrected: null,
+      changed: false,
+    };
+  }
+
+  const cacheKey = `${country}|${original.toLowerCase()}`;
+  const hit = spellcheckCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return { ...hit.data, cached: true };
+  }
+
+  try {
+    const qs = new URLSearchParams({
+      q: original,
+      country,
+    });
+    const data = await fetchBraveJson(BRAVE_ENDPOINTS.spellcheck, qs, apiKey);
+    const raw = Array.isArray(data.results) ? (data.results as Array<Record<string, unknown>>) : [];
+    const candidate =
+      raw.length > 0 && typeof raw[0]?.query === "string" ? raw[0].query.trim() : "";
+    const changed =
+      candidate.length > 0 && candidate.toLowerCase() !== original.toLowerCase();
+    const out: BraveSpellcheckResponse = {
+      provider: "brave",
+      configured: true,
+      original,
+      corrected: changed ? candidate : null,
+      changed,
+    };
+    if (spellcheckCache.size >= CACHE_MAX) {
+      const oldest = spellcheckCache.keys().next().value;
+      if (oldest) spellcheckCache.delete(oldest);
+    }
+    spellcheckCache.set(cacheKey, { data: out, expiresAt: Date.now() + CACHE_TTL_MS });
+    return out;
+  } catch (err) {
+    return {
+      provider: "brave",
+      configured: true,
+      original,
+      corrected: null,
+      changed: false,
+      error: err instanceof Error ? err.message : "Spellcheck request failed.",
+    };
+  }
+}
+
 export function formatBraveContextForModel(res: BraveSearchResponse): {
   contextText: string;
   sources: Array<{ url: string; title?: string }>;
@@ -707,6 +964,20 @@ export function formatBraveContextForModel(res: BraveSearchResponse): {
   } else {
     lines.push(`LIVE BRAVE ${res.vertical.toUpperCase()} SEARCH RESULTS FOR: "${res.query}"`);
     lines.push("RULES: Ground your answer strictly in the verified results below. Include clickable Markdown citations [Title](URL) only from these URLs. Never invent prices, dates, availability, ratings, or claims not supported by these snippets.");
+  }
+
+  if (res.spellcheck) {
+    lines.push(
+      `Note: Brave Spellcheck corrected "${res.spellcheck.original}" to "${res.spellcheck.corrected}".`
+    );
+  }
+
+  if (res.answerContext && res.answerContext.length > 0) {
+    lines.push("BRAVE ANSWERS / LLM CONTEXT GROUNDING:");
+    res.answerContext.forEach((a, i) => {
+      addSrc(a.url, a.title);
+      lines.push(`[A${i + 1}] ${a.title}\nURL: ${a.url}\nContext: ${a.snippet}`);
+    });
   }
 
   res.web.forEach((w, i) => {

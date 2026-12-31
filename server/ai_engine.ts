@@ -80,6 +80,11 @@ export interface ChatTurnInput {
   ragTopK: number;
   externalSearchContext?: string;
   externalSources?: Array<{ url: string; title?: string }>;
+  attachedImage?: {
+    mimeType: string;
+    data: string;
+    name?: string;
+  };
 }
 
 export interface StreamCallbacks {
@@ -334,6 +339,7 @@ export async function streamAssistantReply(
     presetPrompt,
     `Live current date & time right now (use this accurately for any date/day/time/current question):\n- India (IST, Asia/Kolkata): ${istNow}\n- UTC: ${utcNow}\n- ISO: ${now.toISOString()}\nFor any other timezone, call get_current_datetime.`,
     "Fluently match the user's language: English, Hindi (Devanagari), or Hinglish (Roman Hindi mixed with English).",
+    "FOCUS & SMART UNDERSTANDING: Stay strictly focused on the specific topic and goal of the current chat—avoid off-topic filler. Intelligently interpret misspelled keywords, typos, phonetic Hinglish, and partial words from context (e.g., 'lambrgini' -> Lamborghini, 'buj khlifa' -> Burj Khalifa, 'ifone' -> iPhone, 'modrn huse' -> modern house) and answer what the user actually meant without lecturing them about spelling. When the user attaches an image or asks for related photos, focus strictly on that exact subject and its closely related visuals.",
   ];
 
   if (input.customSystemPrompt.trim()) {
@@ -410,9 +416,18 @@ export async function streamAssistantReply(
       });
     }
   }
+  const currentUserContent: Array<Record<string, unknown>> = [];
+  if (input.attachedImage?.data && input.attachedImage?.mimeType) {
+    currentUserContent.push({
+      type: "image",
+      mime_type: input.attachedImage.mimeType,
+      data: input.attachedImage.data,
+    });
+  }
+  currentUserContent.push({ type: "text", text: input.userMessage });
   turnInput.push({
     type: "user_input",
-    content: [{ type: "text", text: input.userMessage }],
+    content: currentUserContent,
   });
 
   const toolCalls: ToolCallLog[] = [];
@@ -619,5 +634,94 @@ export async function generateChatTitle(userMessage: string): Promise<string> {
   } catch {
     const fallback = userMessage.trim().slice(0, 48);
     return fallback.length < userMessage.trim().length ? `${fallback}...` : fallback || "New conversation";
+  }
+}
+
+const typoQueryCache = new Map<string, { corrected: string | null; expiresAt: number }>();
+
+/**
+ * Fast typo/phonetic normalizer for search queries using gemini-3.5-flash-lite.
+ * Turns queries like "lambrgini phooto" or "buj khlifa imge" into clean search terms ("Lamborghini", "Burj Khalifa").
+ */
+export async function smartCorrectSearchQuery(
+  rawQuery: string,
+  vertical: "web" | "images" | "news" | "products" | "local"
+): Promise<{ corrected: string; changed: boolean }> {
+  const clean = rawQuery.trim();
+  if (!clean || clean.length < 3 || clean.length > 100 || !process.env.GEMINI_API_KEY) {
+    return { corrected: clean, changed: false };
+  }
+  const cacheKey = `${vertical}|${clean.toLowerCase()}`;
+  const hit = typoQueryCache.get(cacheKey);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.corrected && hit.corrected.toLowerCase() !== clean.toLowerCase()
+      ? { corrected: hit.corrected, changed: true }
+      : { corrected: clean, changed: false };
+  }
+  try {
+    const interaction = await ai.interactions.create({
+      model: "gemini-3.5-flash-lite",
+      input:
+        `Fix any spelling mistakes or phonetic Hinglish typos in this ${vertical} search query and return ONLY the concise corrected search keywords (no quotes, no explanation, max 8 words). ` +
+        `If it's already spelled properly, return the exact same clean subject keywords.\nQuery: ${clean}`,
+      generation_config: { thinking_level: "minimal" },
+      store: false,
+    });
+    const out = (interaction.output_text ?? "")
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .replace(/\s+/g, " ")
+      .slice(0, 90);
+    const valid = out.length >= 2 && out.length <= 90 && !out.includes("\n");
+    const corrected = valid ? out : clean;
+    const changed = corrected.toLowerCase() !== clean.toLowerCase();
+    if (typoQueryCache.size > 100) {
+      const oldest = typoQueryCache.keys().next().value;
+      if (oldest) typoQueryCache.delete(oldest);
+    }
+    typoQueryCache.set(cacheKey, { corrected: changed ? corrected : null, expiresAt: Date.now() + 10 * 60_000 });
+    return { corrected, changed };
+  } catch {
+    return { corrected: clean, changed: false };
+  }
+}
+
+/**
+ * Identifies the primary subject of an uploaded chat image so Brave Image Search
+ * can return genuinely related real-world photos right inside the conversation.
+ */
+export async function identifyImageForSearch(
+  image: { mimeType: string; data: string },
+  userHint: string
+): Promise<string> {
+  if (!process.env.GEMINI_API_KEY) return "";
+  try {
+    const interaction = await ai.interactions.create({
+      model: "gemini-3.5-flash-lite",
+      input: [
+        {
+          type: "user_input",
+          content: [
+            { type: "image", mime_type: image.mimeType, data: image.data },
+            {
+              type: "text",
+              text:
+                `Identify the main object, brand, landmark, architecture style, or subject in this image and return ONLY a short 2-to-6-word web image search query to find closely related real photos (no quotes, no explanation). ` +
+                (userHint.trim() ? `User note: ${userHint.trim().slice(0, 120)}` : ""),
+            },
+          ],
+        },
+      ],
+      generation_config: { thinking_level: "minimal" },
+      store: false,
+    });
+    const out = (interaction.output_text ?? "")
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, "")
+      .replace(/\s+/g, " ")
+      .slice(0, 80);
+    return out && !out.includes("\n") ? out : "";
+  } catch {
+    return "";
   }
 }
